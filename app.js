@@ -98,11 +98,12 @@ const el = {
   btnPrevWeek: document.getElementById('btn-prev-week'),
   btnNextWeek: document.getElementById('btn-next-week'),
   btnTodayPill: document.getElementById('btn-today-pill'),
-  btnPinnedQuick: document.getElementById('btn-pinned-quick'),
-  pinnedBadge: document.getElementById('pinned-badge'),
   btnMonthlyPlan: document.getElementById('btn-monthly-plan'),
   btnMenu: document.getElementById('btn-menu'),
   syncDot: document.getElementById('sync-dot'),
+
+  ptrIndicator: document.getElementById('ptr-indicator'),
+  ptrText: document.getElementById('ptr-text'),
 
   weekViewport: document.getElementById('week-viewport'),
   weekGrid: document.getElementById('week-grid'),
@@ -248,6 +249,8 @@ function updateGcalStatusUI(status) {
   }
 }
 
+let isSyncingNow = false;
+
 async function syncWeeklyTaskToGcal(dateKey, taskId) {
   if (!gcal.isConnected() || !gcal.autoSync) return;
   const list = [...getTasksList('weekly', dateKey)];
@@ -258,80 +261,238 @@ async function syncWeeklyTaskToGcal(dateKey, taskId) {
   if (res.ok && res.eventId) {
     const freshList = [...getTasksList('weekly', dateKey)];
     const freshIdx = freshList.findIndex((t) => t.id === taskId);
-    if (freshIdx !== -1 && freshList[freshIdx].gcalEventId !== res.eventId) {
-      freshList[freshIdx] = { ...freshList[freshIdx], gcalEventId: res.eventId };
-      setTasksList('weekly', dateKey, freshList);
-      renderAll();
+    if (freshIdx !== -1) {
+      const changed =
+        freshList[freshIdx].gcalEventId !== res.eventId ||
+        (res.remoteUpdatedAt && freshList[freshIdx].updatedAt !== res.remoteUpdatedAt);
+      if (changed) {
+        freshList[freshIdx] = {
+          ...freshList[freshIdx],
+          gcalEventId: res.eventId,
+          updatedAt: res.remoteUpdatedAt || freshList[freshIdx].updatedAt
+        };
+        setTasksList('weekly', dateKey, freshList);
+        renderAll();
+      }
     }
   } else if (!res.skipped && res.error) {
     showToast(`Google Takvim: ${res.error}`, 3400);
   }
 }
 
-async function syncAllWeeklyTasksToGcal() {
+/**
+ * Çift Yönlü Google Takvim Senkronizasyonu (Telefon <-> Google Takvim <-> Bilgisayar)
+ */
+async function performTwoWayGcalSync({ allowInteractiveConnect = true, quietIfNoChange = false } = {}) {
+  if (isSyncingNow) return { ok: false, busy: true };
+
   if (!gcal.isConfigured()) {
-    showToast('Önce Google OAuth Client ID girip kaydetmelisin.', 3400);
-    el.gcalClientIdInput.focus();
-    return;
+    if (allowInteractiveConnect) {
+      showToast('Önce Google OAuth Client ID girip kaydetmelisin.', 3400);
+      el.gcalClientIdInput.focus();
+    }
+    return { ok: false, reason: 'unconfigured' };
   }
 
   if (!gcal.isConnected()) {
-    const conn = await gcal.connect();
+    if (!allowInteractiveConnect && !gcal.hasConnectedBefore()) {
+      return { ok: false, reason: 'not_connected' };
+    }
+    const conn = await gcal.connect({ silent: !allowInteractiveConnect });
     if (!conn.ok) {
-      showToast(conn.reason, 3600);
-      return;
+      if (allowInteractiveConnect) {
+        showToast(conn.reason, 3600);
+      }
+      return { ok: false, reason: conn.reason };
     }
   }
 
-  const state = storage.getState();
-  const entries = [];
-  for (const [dateKey, list] of Object.entries(state.weeklyTasks || {})) {
-    if (!Array.isArray(list)) continue;
-    for (const task of list) {
-      entries.push({ dateKey, taskId: task.id });
-    }
+  isSyncingNow = true;
+  if (el.btnGcalSyncAll) {
+    el.btnGcalSyncAll.disabled = true;
+    el.btnGcalSyncAll.textContent = 'Senkronize ediliyor...';
   }
 
-  if (entries.length === 0) {
-    showToast('Aktarılacak haftalık görev bulunamadı.');
+  try {
+    const fetchRes = await gcal.fetchAjandamEvents();
+    if (!fetchRes.ok) {
+      showToast(`Google Takvim: ${fetchRes.error || 'Eşitlenemedi'}`, 3500);
+      return { ok: false, reason: fetchRes.error };
+    }
+
+    const { events, windowStart, windowEnd } = fetchRes;
+    const state = storage.getState();
+    const weekly = state.weeklyTasks || (state.weeklyTasks = {});
+
+    const remoteEventIds = new Set(events.map((ev) => ev.eventId));
+    let pulledCount = 0;
+    let updatedCount = 0;
+    let removedCount = 0;
+    let pushedCount = 0;
+    let dirty = false;
+
+    const findLocalMatch = (ev) => {
+      // 1. Önce gcalEventId veya ajandamTaskId ile tüm günlerde ara
+      for (const [dKey, list] of Object.entries(weekly)) {
+        if (!Array.isArray(list)) continue;
+        for (let i = 0; i < list.length; i++) {
+          const t = list[i];
+          if (t.gcalEventId === ev.eventId || (ev.taskId && t.id === ev.taskId)) {
+            return { dateKey: dKey, index: i, task: t };
+          }
+        }
+      }
+      // 2. Aynı gün ve aynı metinle eşleştir (önceki sürümden kalanlar için tekilleştirme)
+      const sameDayList = weekly[ev.dateKey];
+      if (Array.isArray(sameDayList)) {
+        const normRemote = ev.text.toLocaleLowerCase('tr-TR');
+        for (let i = 0; i < sameDayList.length; i++) {
+          const t = sameDayList[i];
+          if (!t.gcalEventId && (t.text || '').trim().toLocaleLowerCase('tr-TR') === normRemote) {
+            return { dateKey: ev.dateKey, index: i, task: t };
+          }
+        }
+      }
+      return null;
+    };
+
+    const tasksToPush = [];
+
+    // A) Uzak Google Takvim etkinliklerini içeri çek / birleştir
+    for (const ev of events) {
+      const match = findLocalMatch(ev);
+      if (!match) {
+        if (!Array.isArray(weekly[ev.dateKey])) weekly[ev.dateKey] = [];
+        weekly[ev.dateKey].push({
+          id: ev.taskId || generateId('w'),
+          text: ev.text,
+          completed: ev.completed,
+          pinned: false,
+          gcalEventId: ev.eventId,
+          createdAt: ev.updatedAt,
+          updatedAt: ev.updatedAt
+        });
+        pulledCount++;
+        dirty = true;
+        continue;
+      }
+
+      const localTask = match.task;
+      if (localTask.gcalEventId !== ev.eventId) {
+        localTask.gcalEventId = ev.eventId;
+        dirty = true;
+      }
+
+      // Etkinlik Google Takvim'de başka güne taşındıysa yerelde de taşı
+      if (match.dateKey !== ev.dateKey) {
+        weekly[match.dateKey].splice(match.index, 1);
+        if (weekly[match.dateKey].length === 0) delete weekly[match.dateKey];
+        if (!Array.isArray(weekly[ev.dateKey])) weekly[ev.dateKey] = [];
+        weekly[ev.dateKey].push(localTask);
+        updatedCount++;
+        dirty = true;
+      }
+
+      const contentDiffers =
+        localTask.text !== ev.text || Boolean(localTask.completed) !== Boolean(ev.completed);
+      if (contentDiffers) {
+        const localTime = localTask.updatedAt || 0;
+        if (ev.updatedAt >= localTime) {
+          localTask.text = ev.text;
+          localTask.completed = ev.completed;
+          localTask.updatedAt = ev.updatedAt;
+          if (localTask.completed && localTask.pinned) {
+            localTask.pinned = false;
+            notifier.unpinTask(localTask.id);
+          }
+          updatedCount++;
+          dirty = true;
+        } else {
+          tasksToPush.push({ dateKey: ev.dateKey, task: localTask });
+        }
+      }
+    }
+
+    // B) Başka cihazda / Google Takvim'de silinmiş olanları yerelden kaldır + henüz gönderilmemişleri topla
+    for (const [dKey, list] of Object.entries(weekly)) {
+      if (!Array.isArray(list)) continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const task = list[i];
+        if (task.gcalEventId) {
+          if (dKey >= windowStart && dKey <= windowEnd && !remoteEventIds.has(task.gcalEventId)) {
+            if (task.pinned) notifier.unpinTask(task.id);
+            list.splice(i, 1);
+            removedCount++;
+            dirty = true;
+          }
+        } else {
+          tasksToPush.push({ dateKey: dKey, task });
+        }
+      }
+      if (list.length === 0) delete weekly[dKey];
+    }
+
+    // C) Yerelde yeni veya daha güncel olan görevleri Google Takvim'e gönder
+    for (const item of tasksToPush) {
+      const upRes = await gcal.upsertWeeklyTaskEvent(item.task, item.dateKey, { force: true });
+      if (upRes.ok && upRes.eventId) {
+        item.task.gcalEventId = upRes.eventId;
+        if (upRes.remoteUpdatedAt) item.task.updatedAt = upRes.remoteUpdatedAt;
+        pushedCount++;
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      storage.commit();
+      renderAll();
+    }
+
+    const totalChanges = pulledCount + pushedCount + updatedCount + removedCount;
+    if (totalChanges > 0) {
+      const parts = [];
+      if (pulledCount > 0) parts.push(`${pulledCount} alındı`);
+      if (pushedCount > 0) parts.push(`${pushedCount} gönderildi`);
+      if (updatedCount > 0) parts.push(`${updatedCount} güncellendi`);
+      if (removedCount > 0) parts.push(`${removedCount} silindi`);
+      showToast(`Senkronize edildi (${parts.join(', ')})`);
+    } else if (!quietIfNoChange) {
+      showToast('Tüm görevler güncel');
+    }
+
+    return { ok: true, pulledCount, pushedCount, updatedCount, removedCount };
+  } finally {
+    isSyncingNow = false;
+    if (el.btnGcalSyncAll) {
+      el.btnGcalSyncAll.disabled = false;
+      el.btnGcalSyncAll.textContent = 'Şimdi Senkronize Et';
+    }
+  }
+}
+
+async function performManualRefreshSync() {
+  if (gcal.isConnected()) {
+    await performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: false });
     return;
   }
 
-  el.btnGcalSyncAll.disabled = true;
-  el.btnGcalSyncAll.textContent = 'Aktarılıyor...';
-
-  let syncedCount = 0;
-  let failedCount = 0;
-  const prevAutoSync = gcal.autoSync;
-  gcal.autoSync = true;
-
-  for (const item of entries) {
-    const list = [...getTasksList('weekly', item.dateKey)];
-    const idx = list.findIndex((t) => t.id === item.taskId);
-    if (idx === -1) continue;
-
-    const res = await gcal.upsertWeeklyTaskEvent(list[idx], item.dateKey);
-    if (res.ok && res.eventId) {
-      syncedCount++;
-      if (list[idx].gcalEventId !== res.eventId) {
-        list[idx] = { ...list[idx], gcalEventId: res.eventId };
-        setTasksList('weekly', item.dateKey, list);
-      }
-    } else if (!res.skipped) {
-      failedCount++;
+  if (gcal.isConfigured() && gcal.hasConnectedBefore()) {
+    const res = await performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: false });
+    if (!res.ok) {
+      showToast("Google Takvim oturumu yenilenemedi; 3 nokta menüsünden tekrar bağlan.", 3400);
     }
+    return;
   }
 
-  gcal.autoSync = prevAutoSync;
-  el.btnGcalSyncAll.disabled = false;
-  el.btnGcalSyncAll.textContent = 'Tüm Görevleri Aktar';
+  if (storage.firebaseReady) {
+    await storage.pushToCloud();
+    renderAll();
+    showToast('Bulut verileri yenilendi');
+    return;
+  }
+
   renderAll();
-
-  if (failedCount > 0) {
-    showToast(`${syncedCount} görev aktarıldı, ${failedCount} hata oluştu.`, 3600);
-  } else {
-    showToast(`${syncedCount} görev Google Takvim'e sarı tam gün etkinliği olarak aktarıldı!`);
-  }
+  showToast("Senkronizasyon için 3 nokta menüsünden Google Takvim'e bağlan.", 3200);
 }
 
 /* ==========================================================================
@@ -1039,6 +1200,11 @@ function renderSearchResults(rawQuery) {
    ========================================================================== */
 
 function openSettingsModal() {
+  // Tüm akordiyon bölümleri her açılışta kapalı başlasın
+  el.settingsModal.querySelectorAll('.settings-accordion').forEach((item) => {
+    item.open = false;
+  });
+
   el.syncKeyInput.value = storage.getSyncKey();
   el.gcalClientIdInput.value = gcal.getClientId();
   updateGcalStatusUI(gcal.getStatus());
@@ -1055,10 +1221,6 @@ function closeSettingsModal() {
 
 function renderPinnedSection() {
   const pinned = getAllPinnedEntries();
-
-  // Header rozeti güncelle
-  el.pinnedBadge.textContent = String(pinned.length);
-  el.pinnedBadge.classList.toggle('hidden', pinned.length === 0);
 
   // Bildirim izni rozeti
   const perm = notifier.getPermission();
@@ -1131,26 +1293,104 @@ function goToToday() {
 }
 
 function setupSwipeNavigation() {
+  const PTR_THRESHOLD = 62;
+  const PTR_MAX_HEIGHT = 76;
+
   let startX = 0;
   let startY = 0;
   let tracking = false;
+  let pullingDown = false;
+  let pullDistance = 0;
+  let ptrBusy = false;
+
+  const isAnyOverlayOpen = () =>
+    !el.taskModal.classList.contains('hidden') ||
+    !el.searchOverlay.classList.contains('hidden') ||
+    !el.calendarModal.classList.contains('hidden') ||
+    !el.settingsModal.classList.contains('hidden') ||
+    !el.monthlyView.classList.contains('hidden');
+
+  const resetPtr = () => {
+    el.ptrIndicator.classList.remove('pulling', 'ready', 'syncing');
+    el.ptrIndicator.style.height = '0px';
+    el.ptrText.textContent = 'Senkronize etmek için çek';
+    pullingDown = false;
+    pullDistance = 0;
+  };
 
   el.weekViewport.addEventListener(
     'touchstart',
     (e) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1 || isAnyOverlayOpen()) return;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       tracking = true;
+      pullingDown = false;
+      pullDistance = 0;
+    },
+    { passive: true }
+  );
+
+  el.weekViewport.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!tracking || ptrBusy || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      // Sayfa en üstteyse ve dikey aşağı çekme yatay kaydırmadan baskınsa Pull-to-Refresh başlat
+      const atTop = window.scrollY <= 2 && document.documentElement.scrollTop <= 2;
+      if (atTop && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+        pullingDown = true;
+        pullDistance = Math.min(PTR_MAX_HEIGHT, dy * 0.55);
+        el.ptrIndicator.classList.add('pulling');
+        el.ptrIndicator.style.height = `${Math.round(pullDistance)}px`;
+
+        if (pullDistance >= PTR_THRESHOLD) {
+          el.ptrIndicator.classList.add('ready');
+          el.ptrText.textContent = 'Bırak, senkronize et';
+        } else {
+          el.ptrIndicator.classList.remove('ready');
+          el.ptrText.textContent = 'Senkronize etmek için çek';
+        }
+      } else if (pullingDown && dy <= 0) {
+        resetPtr();
+      }
     },
     { passive: true }
   );
 
   el.weekViewport.addEventListener(
     'touchend',
-    (e) => {
+    async (e) => {
       if (!tracking || e.changedTouches.length === 0) return;
       tracking = false;
+
+      if (pullingDown) {
+        const shouldSync = pullDistance >= PTR_THRESHOLD;
+        pullingDown = false;
+        pullDistance = 0;
+
+        if (shouldSync && !ptrBusy) {
+          ptrBusy = true;
+          el.ptrIndicator.classList.remove('pulling', 'ready');
+          el.ptrIndicator.classList.add('syncing');
+          el.ptrIndicator.style.height = '';
+          el.ptrText.textContent = 'Senkronize ediliyor...';
+
+          try {
+            await performManualRefreshSync();
+          } finally {
+            setTimeout(() => {
+              resetPtr();
+              ptrBusy = false;
+            }, 350);
+          }
+        } else {
+          resetPtr();
+        }
+        return;
+      }
 
       const dx = e.changedTouches[0].clientX - startX;
       const dy = e.changedTouches[0].clientY - startY;
@@ -1227,7 +1467,6 @@ function bindEvents() {
   el.btnPrevWeek.addEventListener('click', () => changeWeek(-1));
   el.btnNextWeek.addEventListener('click', () => changeWeek(1));
   el.btnTodayPill.addEventListener('click', goToToday);
-  el.btnPinnedQuick.addEventListener('click', openSettingsModal);
   el.btnMonthlyPlan.addEventListener('click', openMonthlyPlan);
   el.btnMenu.addEventListener('click', openSettingsModal);
 
@@ -1338,7 +1577,8 @@ function bindEvents() {
   el.btnGcalConnect.addEventListener('click', async () => {
     const res = await gcal.connect();
     if (res.ok) {
-      showToast(`Google Takvim bağlandı (${gcal.getAccountHint()})`);
+      showToast(`Google Takvim bağlandı (${gcal.getAccountHint()}), eşitleniyor...`);
+      await performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: false });
     } else {
       showToast(res.reason, 4000);
     }
@@ -1347,7 +1587,9 @@ function bindEvents() {
     gcal.disconnect();
     showToast('Google Takvim bağlantısı kesildi');
   });
-  el.btnGcalSyncAll.addEventListener('click', syncAllWeeklyTasksToGcal);
+  el.btnGcalSyncAll.addEventListener('click', () => {
+    performTwoWayGcalSync({ allowInteractiveConnect: true, quietIfNoChange: false });
+  });
   el.btnRefreshPinned.addEventListener('click', refreshAllPinnedNotifications);
   el.btnUnpinAll.addEventListener('click', unpinAllTasks);
   el.btnSaveSyncKey.addEventListener('click', () => {
@@ -1464,6 +1706,9 @@ async function init() {
   processPendingUrlNotifAction();
   await registerServiceWorker();
   await storage.initCloudSync();
+  if (gcal.isConnected()) {
+    performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: true });
+  }
 }
 
 init();

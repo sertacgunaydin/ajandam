@@ -2,10 +2,12 @@ import { GOOGLE_CALENDAR_CONFIG, isGoogleClientIdValid } from './google-calendar
 
 const CLIENT_ID_STORAGE = 'ajandam_gcal_client_id_v1';
 const AUTOSYNC_STORAGE = 'ajandam_gcal_autosync_v1';
+const WAS_CONNECTED_STORAGE = 'ajandam_gcal_was_connected_v1';
 const TOKEN_SESSION_STORAGE = 'ajandam_gcal_token_v1';
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
+const AJANDAM_DESC_MARKER = 'Haftalık Ajandam';
 
 function nextDateKey(dateKey) {
   const [y, m, d] = dateKey.split('-').map(Number);
@@ -18,6 +20,20 @@ function nextDateKey(dateKey) {
 
 function toCompactDate(dateKey) {
   return dateKey.replace(/-/g, '');
+}
+
+function parseCompletedFromSummary(rawSummary) {
+  const trimmed = String(rawSummary || '').trim();
+  if (/^[✓✔]\s*/.test(trimmed)) {
+    return {
+      completed: true,
+      text: trimmed.replace(/^[✓✔]\s*/, '').trim()
+    };
+  }
+  return {
+    completed: false,
+    text: trimmed
+  };
 }
 
 /**
@@ -41,6 +57,7 @@ export class GoogleCalendarSync {
 
     this.clientId = this.loadClientId();
     this.autoSync = this.loadAutoSync();
+    this.wasConnected = localStorage.getItem(WAS_CONNECTED_STORAGE) === 'true';
     this.accessToken = null;
     this.tokenExpiresAt = 0;
     this.tokenClient = null;
@@ -98,6 +115,10 @@ export class GoogleCalendarSync {
     return Boolean(this.accessToken && Date.now() < this.tokenExpiresAt - 15000);
   }
 
+  hasConnectedBefore() {
+    return this.wasConnected;
+  }
+
   restoreSessionToken() {
     try {
       const raw = sessionStorage.getItem(TOKEN_SESSION_STORAGE);
@@ -117,6 +138,8 @@ export class GoogleCalendarSync {
   saveSessionToken(token, expiresInSeconds) {
     this.accessToken = token;
     this.tokenExpiresAt = Date.now() + Number(expiresInSeconds || 3500) * 1000;
+    this.wasConnected = true;
+    localStorage.setItem(WAS_CONNECTED_STORAGE, 'true');
     try {
       sessionStorage.setItem(
         TOKEN_SESSION_STORAGE,
@@ -130,9 +153,13 @@ export class GoogleCalendarSync {
     }
   }
 
-  clearSessionToken() {
+  clearSessionToken({ forgetDevice = false } = {}) {
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    if (forgetDevice) {
+      this.wasConnected = false;
+      localStorage.removeItem(WAS_CONNECTED_STORAGE);
+    }
     try {
       sessionStorage.removeItem(TOKEN_SESSION_STORAGE);
     } catch {
@@ -153,15 +180,15 @@ export class GoogleCalendarSync {
       return {
         state: 'connected',
         autoSync: this.autoSync,
-        label: 'Bağlı (Sarı · Tam Gün)',
-        detail: `${this.getAccountHint()} takvimine görevler otomatik olarak sarı renkli tam gün etkinliği eklenir.`
+        label: 'Bağlı',
+        detail: `${this.getAccountHint()} takvimiyle çift yönlü bağlı (sarı · tam gün etkinlik).`
       };
     }
     return {
       state: 'disconnected',
       autoSync: this.autoSync,
       label: 'Bağlı Değil',
-      detail: `${this.getAccountHint()} hesabıyla oturum açarak otomatik takvim eşitlemeyi başlat.`
+      detail: `${this.getAccountHint()} hesabıyla bağlanarak cihazlar arası senkronizasyonu başlat.`
     };
   }
 
@@ -215,6 +242,18 @@ export class GoogleCalendarSync {
     }
 
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+
+      // Sessiz yenileme zaman aşımı (popup engellenirse takılmasın)
+      if (silent) {
+        setTimeout(() => finish({ ok: false, reason: 'Sessiz oturum yenilenemedi.' }), 6000);
+      }
+
       try {
         this.tokenClient = window.google.accounts.oauth2.initTokenClient({
           client_id: this.clientId,
@@ -224,10 +263,10 @@ export class GoogleCalendarSync {
             if (resp && resp.access_token) {
               this.saveSessionToken(resp.access_token, resp.expires_in);
               this.emitStatus();
-              resolve({ ok: true });
+              finish({ ok: true });
             } else {
               this.emitStatus();
-              resolve({
+              finish({
                 ok: false,
                 reason: resp?.error_description || resp?.error || 'Google oturumu açılamadı.'
               });
@@ -235,7 +274,7 @@ export class GoogleCalendarSync {
           },
           error_callback: (err) => {
             this.emitStatus();
-            resolve({
+            finish({
               ok: false,
               reason: err?.message || 'Google giriş penceresi kapatıldı veya engellendi.'
             });
@@ -243,11 +282,11 @@ export class GoogleCalendarSync {
         });
 
         this.tokenClient.requestAccessToken({
-          prompt: silent ? '' : 'consent',
+          prompt: silent ? '' : '',
           login_hint: GOOGLE_CALENDAR_CONFIG.accountHint
         });
       } catch (err) {
-        resolve({
+        finish({
           ok: false,
           reason: err?.message || 'Google yetkilendirmesi başlatılamadı.'
         });
@@ -257,7 +296,7 @@ export class GoogleCalendarSync {
 
   disconnect() {
     const token = this.accessToken;
-    this.clearSessionToken();
+    this.clearSessionToken({ forgetDevice: true });
     if (token && window.google?.accounts?.oauth2?.revoke) {
       try {
         window.google.accounts.oauth2.revoke(token, () => {});
@@ -276,7 +315,13 @@ export class GoogleCalendarSync {
       start: { date: dateKey },
       end: { date: nextDateKey(dateKey) },
       colorId: GOOGLE_CALENDAR_CONFIG.eventColorId, // "5" = Sarı (Banana)
-      transparency: 'transparent'
+      transparency: 'transparent',
+      extendedProperties: {
+        private: {
+          ajandam: '1',
+          ajandamTaskId: String(task.id || '')
+        }
+      }
     };
   }
 
@@ -296,7 +341,7 @@ export class GoogleCalendarSync {
       });
 
       if (res.status === 401) {
-        this.clearSessionToken();
+        this.clearSessionToken({ forgetDevice: false });
         this.emitStatus();
         return { ok: false, status: 401, error: 'Google oturumu sona erdi. Tekrar bağlan.' };
       }
@@ -316,19 +361,18 @@ export class GoogleCalendarSync {
 
       return { ok: true, status: res.status, data };
     } catch (err) {
-      return { ok: false, status: 0, error: err?.message || 'Ağ hatası' };
+      return { ok: false, status: 0, error: err?.message || 'İnternet bağlantısı yok.' };
     }
   }
 
-  async upsertWeeklyTaskEvent(task, dateKey) {
-    if (!this.autoSync || !this.isConnected()) {
+  async upsertWeeklyTaskEvent(task, dateKey, { force = false } = {}) {
+    if ((!force && !this.autoSync) || !this.isConnected()) {
       return { ok: false, skipped: true };
     }
 
     const calId = encodeURIComponent(GOOGLE_CALENDAR_CONFIG.calendarId);
     const payload = this.buildEventPayload(task, dateKey);
 
-    // Mevcut etkinlik varsa güncelle
     if (task.gcalEventId) {
       const eventId = encodeURIComponent(task.gcalEventId);
       const patchRes = await this.apiFetch(`/calendars/${calId}/events/${eventId}`, {
@@ -336,22 +380,28 @@ export class GoogleCalendarSync {
         body: JSON.stringify(payload)
       });
       if (patchRes.ok && patchRes.data?.id) {
-        return { ok: true, eventId: patchRes.data.id };
+        return {
+          ok: true,
+          eventId: patchRes.data.id,
+          remoteUpdatedAt: patchRes.data.updated ? Date.parse(patchRes.data.updated) : Date.now()
+        };
       }
-      // Etkinlik Google Takvim'den manuel silindiyse (404/410) yeniden oluştur
       if (patchRes.status !== 404 && patchRes.status !== 410) {
         return patchRes;
       }
     }
 
-    // Yeni tam gün sarı etkinlik oluştur
     const postRes = await this.apiFetch(`/calendars/${calId}/events`, {
       method: 'POST',
       body: JSON.stringify(payload)
     });
 
     if (postRes.ok && postRes.data?.id) {
-      return { ok: true, eventId: postRes.data.id };
+      return {
+        ok: true,
+        eventId: postRes.data.id,
+        remoteUpdatedAt: postRes.data.updated ? Date.parse(postRes.data.updated) : Date.now()
+      };
     }
     return postRes;
   }
@@ -365,10 +415,75 @@ export class GoogleCalendarSync {
     const res = await this.apiFetch(`/calendars/${calId}/events/${encodedId}`, {
       method: 'DELETE'
     });
-    // 404 veya 410 zaten silinmiş demektir
     if (res.ok || res.status === 404 || res.status === 410) {
       return { ok: true };
     }
     return res;
+  }
+
+  /**
+   * Google Takvim'den Haftalık Ajandam'a ait tüm tam gün sarı etkinlikleri çeker.
+   * Hem yeni etiketli (extendedProperties.private.ajandam === '1') hem de önceden eklenen
+   * ("Haftalık Ajandam" açıklamalı) etkinlikleri yakalar.
+   */
+  async fetchAjandamEvents() {
+    if (!this.isConnected()) {
+      return { ok: false, error: 'Google Takvim oturumu açık değil.' };
+    }
+
+    const calId = encodeURIComponent(GOOGLE_CALENDAR_CONFIG.calendarId);
+    const now = new Date();
+    const minDate = new Date(now.getFullYear() - 1, now.getMonth(), 1);
+    const maxDate = new Date(now.getFullYear() + 2, now.getMonth(), 1);
+
+    const minDateKey = `${minDate.getFullYear()}-${String(minDate.getMonth() + 1).padStart(2, '0')}-01`;
+    const maxDateKey = `${maxDate.getFullYear()}-${String(maxDate.getMonth() + 1).padStart(2, '0')}-01`;
+
+    let pageToken = null;
+    const matched = [];
+
+    do {
+      const params = new URLSearchParams({
+        singleEvents: 'true',
+        maxResults: '250',
+        timeMin: minDate.toISOString(),
+        timeMax: maxDate.toISOString()
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const res = await this.apiFetch(`/calendars/${calId}/events?${params.toString()}`);
+      if (!res.ok) return res;
+
+      const items = res.data?.items || [];
+      for (const ev of items) {
+        if (!ev || ev.status === 'cancelled') continue;
+        if (!ev.start?.date) continue; // Yalnızca tam gün etkinlikler
+
+        const isAjandamTagged = ev.extendedProperties?.private?.ajandam === '1';
+        const hasDescMarker = typeof ev.description === 'string' && ev.description.includes(AJANDAM_DESC_MARKER);
+        if (!isAjandamTagged && !hasDescMarker) continue;
+
+        const { completed, text } = parseCompletedFromSummary(ev.summary);
+        if (!text) continue;
+
+        matched.push({
+          eventId: ev.id,
+          taskId: ev.extendedProperties?.private?.ajandamTaskId || null,
+          dateKey: ev.start.date,
+          text,
+          completed,
+          updatedAt: ev.updated ? Date.parse(ev.updated) : Date.now()
+        });
+      }
+
+      pageToken = res.data?.nextPageToken || null;
+    } while (pageToken);
+
+    return {
+      ok: true,
+      events: matched,
+      windowStart: minDateKey,
+      windowEnd: maxDateKey
+    };
   }
 }

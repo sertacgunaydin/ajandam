@@ -67,14 +67,6 @@
       </div>
 
       <div class="header-right">
-        <button id="btn-pinned-quick" class="icon-btn pinned-btn" type="button" aria-label="Sabitlenen bildirimler" title="Sabitlenen Bildirimler">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-            <polyline points="14 2 14 8 20 8"></polyline>
-          </svg>
-          <span id="pinned-badge" class="pinned-badge hidden">0</span>
-        </button>
-
         <button id="btn-monthly-plan" class="monthly-plan-btn" type="button">Aylık Plan</button>
 
         <button id="btn-menu" class="icon-btn menu-btn" type="button" aria-label="Menü ve ayarlar" title="Ayarlar ve Senkronizasyon">
@@ -88,7 +80,16 @@
       </div>
     </header>
 
-    <!-- Ana Haftalık Görünüm (Swipe Destekli) -->
+    <!-- Aşağı Çekerek Yenile / Senkronize Et Göstergesi -->
+    <div id="ptr-indicator" class="ptr-indicator" aria-hidden="true">
+      <svg id="ptr-icon" class="ptr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="23 4 23 10 17 10"></polyline>
+        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+      </svg>
+      <span id="ptr-text" class="ptr-text">Senkronize etmek için çek</span>
+    </div>
+
+    <!-- Ana Haftalık Görünüm (Swipe & Pull-to-Refresh Destekli) -->
     <main id="week-viewport" class="week-viewport" aria-label="Haftalık ajanda görünümü">
       <div id="week-grid" class="week-grid">
         <!-- Gün kartları app.js tarafından doldurulur -->
@@ -281,84 +282,112 @@
       </div>
 
       <div class="settings-body">
-        <!-- Google Takvim Senkronizasyonu -->
-        <section class="settings-block">
-          <div class="settings-block-head">
-            <h3 class="gcal-heading">
+        <!-- 1. Google Takvim Senkronizasyonu -->
+        <details class="settings-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title gcal-heading">
               <span class="gcal-yellow-dot" aria-hidden="true"></span>
               Google Takvim
-            </h3>
-            <span id="gcal-status-badge" class="status-pill">Kurulum Gerekli</span>
-          </div>
-          <p id="gcal-status-desc" class="settings-note">
-            sertacgunaydin@gmail.com takvimine görevler sarı renkli tam gün etkinliği olarak eklenir.
-          </p>
-          <div class="sync-key-row">
-            <input
-              id="gcal-client-id-input"
-              class="text-input"
-              type="text"
-              placeholder="Google OAuth Client ID (....apps.googleusercontent.com)"
-              autocomplete="off"
-            />
-            <button id="btn-save-gcal-client" class="btn btn-secondary btn-sm" type="button">Kaydet</button>
-          </div>
-          <label class="gcal-autosync-row" for="gcal-autosync-checkbox">
-            <span>Görev ekle/düzenle/sil işlemlerini otomatik eşitle</span>
-            <input id="gcal-autosync-checkbox" class="toggle-switch" type="checkbox" checked />
-          </label>
-          <div class="settings-actions-row wrap">
-            <button id="btn-gcal-connect" class="btn btn-gcal btn-sm" type="button">Google Takvim'e Bağlan</button>
-            <button id="btn-gcal-disconnect" class="btn btn-ghost btn-sm hidden" type="button">Bağlantıyı Kes</button>
-            <button id="btn-gcal-sync-all" class="btn btn-secondary btn-sm" type="button">Tüm Görevleri Aktar</button>
-          </div>
-        </section>
-
-        <!-- Sabitlenen Bildirimler -->
-        <section class="settings-block">
-          <div class="settings-block-head">
-            <h3>Bildirim Ekranına Sabitlenenler</h3>
-            <span id="notif-permission-badge" class="status-pill">Kontrol ediliyor</span>
-          </div>
-          <div id="pinned-tasks-list" class="pinned-list">
-            <p class="empty-hint">Sabitlenmiş görev yok.</p>
-          </div>
-          <div class="settings-actions-row">
-            <button id="btn-refresh-pinned" class="btn btn-secondary btn-sm" type="button">Bildirimleri Yenile</button>
-            <button id="btn-unpin-all" class="btn btn-ghost btn-sm" type="button">Tümünü Kaldır</button>
-          </div>
-        </section>
-
-        <!-- Bulut Senkronizasyonu -->
-        <section class="settings-block">
-          <div class="settings-block-head">
-            <h3>Bulut Senkronizasyonu (Firebase)</h3>
-            <span id="firebase-status-badge" class="status-pill">Yerel Mod</span>
-          </div>
-          <p id="firebase-status-desc" class="settings-note">
-            Firebase anahtarları girilene kadar veriler cihazında (localStorage) güvenle saklanır.
-          </p>
-          <div class="sync-key-row">
-            <input id="sync-key-input" class="text-input" type="text" placeholder="Senkronizasyon kodu (örn: ajandam-1)" />
-            <button id="btn-save-sync-key" class="btn btn-secondary btn-sm" type="button">Uygula</button>
-          </div>
-        </section>
-
-        <!-- Yedekleme & Kurulum -->
-        <section class="settings-block">
-          <div class="settings-block-head">
-            <h3>Yedekleme &amp; Uygulama</h3>
-          </div>
-          <div class="settings-actions-row wrap">
-            <button id="btn-go-today-menu" class="btn btn-secondary btn-sm" type="button">Bugüne Git</button>
-            <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button">Yedek İndir (JSON)</button>
-            <label class="btn btn-secondary btn-sm file-btn">
-              Yedek Yükle
-              <input id="input-import-json" type="file" accept="application/json" hidden />
+            </span>
+            <span class="accordion-right">
+              <span id="gcal-status-badge" class="status-pill">Kurulum Gerekli</span>
+              <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </summary>
+          <div class="accordion-content">
+            <p id="gcal-status-desc" class="settings-note">
+              sertacgunaydin@gmail.com takvimiyle çift yönlü eşitlenir (sarı · tam gün etkinlik).
+            </p>
+            <div class="sync-key-row">
+              <input
+                id="gcal-client-id-input"
+                class="text-input"
+                type="text"
+                placeholder="Google OAuth Client ID (....apps.googleusercontent.com)"
+                autocomplete="off"
+              />
+              <button id="btn-save-gcal-client" class="btn btn-secondary btn-sm" type="button">Kaydet</button>
+            </div>
+            <label class="gcal-autosync-row" for="gcal-autosync-checkbox">
+              <span>Görev ekle/düzenle/sil işlemlerini otomatik eşitle</span>
+              <input id="gcal-autosync-checkbox" class="toggle-switch" type="checkbox" checked />
             </label>
-            <button id="btn-install-pwa" class="btn btn-primary btn-sm hidden" type="button">Ana Ekrana Ekle</button>
+            <div class="settings-actions-row wrap">
+              <button id="btn-gcal-connect" class="btn btn-gcal btn-sm" type="button">Google Takvim'e Bağlan</button>
+              <button id="btn-gcal-disconnect" class="btn btn-ghost btn-sm hidden" type="button">Bağlantıyı Kes</button>
+              <button id="btn-gcal-sync-all" class="btn btn-secondary btn-sm" type="button">Şimdi Senkronize Et</button>
+            </div>
           </div>
-        </section>
+        </details>
+
+        <!-- 2. Sabitlenen Bildirimler -->
+        <details class="settings-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">Bildirim Ekranına Sabitlenenler</span>
+            <span class="accordion-right">
+              <span id="notif-permission-badge" class="status-pill">Kontrol ediliyor</span>
+              <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </summary>
+          <div class="accordion-content">
+            <div id="pinned-tasks-list" class="pinned-list">
+              <p class="empty-hint">Sabitlenmiş görev yok.</p>
+            </div>
+            <div class="settings-actions-row">
+              <button id="btn-refresh-pinned" class="btn btn-secondary btn-sm" type="button">Bildirimleri Yenile</button>
+              <button id="btn-unpin-all" class="btn btn-ghost btn-sm" type="button">Tümünü Kaldır</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- 3. Bulut Senkronizasyonu (Firebase) -->
+        <details class="settings-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">Bulut Senkronizasyonu (Firebase)</span>
+            <span class="accordion-right">
+              <span id="firebase-status-badge" class="status-pill">Yerel Mod</span>
+              <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </summary>
+          <div class="accordion-content">
+            <p id="firebase-status-desc" class="settings-note">
+              Firebase anahtarları girilene kadar veriler cihazında (localStorage) güvenle saklanır.
+            </p>
+            <div class="sync-key-row">
+              <input id="sync-key-input" class="text-input" type="text" placeholder="Senkronizasyon kodu (örn: ajandam-1)" />
+              <button id="btn-save-sync-key" class="btn btn-secondary btn-sm" type="button">Uygula</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- 4. Yedekleme & Uygulama -->
+        <details class="settings-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">Yedekleme &amp; Uygulama</span>
+            <span class="accordion-right">
+              <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </summary>
+          <div class="accordion-content">
+            <div class="settings-actions-row wrap">
+              <button id="btn-go-today-menu" class="btn btn-secondary btn-sm" type="button">Bugüne Git</button>
+              <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button">Yedek İndir (JSON)</button>
+              <label class="btn btn-secondary btn-sm file-btn">
+                Yedek Yükle
+                <input id="input-import-json" type="file" accept="application/json" hidden />
+              </label>
+              <button id="btn-install-pwa" class="btn btn-primary btn-sm hidden" type="button">Ana Ekrana Ekle</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </div>

@@ -207,31 +207,7 @@ button {
   border-color: var(--text-muted);
 }
 
-/* Sağ Üst: Sabitlenenler İkonu, Çerçeveli Aylık Plan, 3 Nokta */
-.pinned-btn svg {
-  width: 20px;
-  height: 20px;
-  color: #dcdde1;
-}
-
-.pinned-badge {
-  position: absolute;
-  top: 4px;
-  right: 3px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background-color: var(--accent-green);
-  color: #111;
-  font-size: 10px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-}
-
+/* Sağ Üst: Çerçeveli Aylık Plan ve 3 Nokta */
 .monthly-plan-btn {
   height: 30px;
   padding: 0 11px;
@@ -276,6 +252,63 @@ button {
 
 .sync-dot.error {
   background-color: var(--accent-danger);
+}
+
+/* ==========================================================================
+   Pull-to-Refresh (Aşağı Çekerek Yenile / Senkronize Et)
+   ========================================================================== */
+
+.ptr-indicator {
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background-color: #16181b;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: height 0.18s ease, opacity 0.18s ease;
+  opacity: 0;
+  user-select: none;
+}
+
+.ptr-indicator.pulling {
+  transition: none;
+  opacity: 1;
+}
+
+.ptr-indicator.ready {
+  color: var(--accent-green);
+  opacity: 1;
+}
+
+.ptr-indicator.syncing {
+  height: 42px;
+  color: var(--accent-green);
+  opacity: 1;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ptr-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.ptr-indicator.ready .ptr-icon {
+  transform: rotate(180deg);
+}
+
+.ptr-indicator.syncing .ptr-icon {
+  animation: ptrSpin 0.85s linear infinite;
+}
+
+@keyframes ptrSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 /* ==========================================================================
@@ -1150,31 +1183,72 @@ a.btn {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 
-.settings-block {
-  padding: 11px 12px;
+/* Akordiyon Bölümleri (Başlangıçta Kapalı) */
+.settings-accordion {
   background-color: #16181b;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+  overflow: hidden;
 }
 
-.settings-block-head {
+.settings-accordion[open] {
+  border-color: #3d414a;
+}
+
+.accordion-summary {
+  list-style: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 11px 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.14s ease;
 }
 
-.settings-block-head h3 {
-  margin: 0;
+.accordion-summary::-webkit-details-marker {
+  display: none;
+}
+
+.accordion-summary:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.accordion-title {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.accordion-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.accordion-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  transition: transform 0.18s ease;
+}
+
+.settings-accordion[open] .accordion-chevron {
+  transform: rotate(180deg);
+  color: var(--text-primary);
+}
+
+.accordion-content {
+  padding: 2px 12px 12px;
+  border-top: 1px solid #24262b;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .status-pill {
