@@ -1,0 +1,1469 @@
+import { AgendaStorage } from './storage.js';
+import { PinNotificationManager } from './notifications.js';
+import { GoogleCalendarSync, buildGoogleCalendarTemplateUrl } from './google-calendar.js';
+
+const DAY_NAMES = [
+  'Pazartesi',
+  'Salı',
+  'Çarşamba',
+  'Perşembe',
+  'Cuma',
+  'Cumartesi',
+  'Pazar'
+];
+
+const MONTH_SHORT = [
+  'Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz',
+  'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'
+];
+
+const MONTH_FULL = [
+  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
+];
+
+/* ==========================================================================
+   Tarih Yardımcıları (Yerel Saat Dilimi Güvenli)
+   ========================================================================== */
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function formatDateKey(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function parseDateKey(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function formatMonthKey(year, monthIndex) {
+  return `${year}-${pad2(monthIndex + 1)}`;
+}
+
+function parseMonthKey(key) {
+  const [y, m] = key.split('-').map(Number);
+  return { year: y, month: m - 1 };
+}
+
+function getMondayOfWeek(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = (d.getDay() + 6) % 7; // Pzt=0 ... Paz=6
+  d.setDate(d.getDate() - day);
+  return d;
+}
+
+function addDays(date, days) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+function formatShortDate(date) {
+  return `${date.getDate()} ${MONTH_SHORT[date.getMonth()]}`;
+}
+
+function formatFullTurkishDate(date) {
+  const dayIndex = (date.getDay() + 6) % 7;
+  return `${DAY_NAMES[dayIndex]} · ${date.getDate()} ${MONTH_SHORT[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function formatMonthLabel(year, monthIndex) {
+  return `${MONTH_FULL[monthIndex]} ${year}`;
+}
+
+function generateId(prefix = 't') {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/* ==========================================================================
+   Uygulama Durumu & DOM Referansları
+   ========================================================================== */
+
+const el = {
+  headerYear: document.getElementById('header-year'),
+  btnCalendar: document.getElementById('btn-calendar'),
+  btnSearch: document.getElementById('btn-search'),
+  btnPrevWeek: document.getElementById('btn-prev-week'),
+  btnNextWeek: document.getElementById('btn-next-week'),
+  btnTodayPill: document.getElementById('btn-today-pill'),
+  btnPinnedQuick: document.getElementById('btn-pinned-quick'),
+  pinnedBadge: document.getElementById('pinned-badge'),
+  btnMonthlyPlan: document.getElementById('btn-monthly-plan'),
+  btnMenu: document.getElementById('btn-menu'),
+  syncDot: document.getElementById('sync-dot'),
+
+  weekViewport: document.getElementById('week-viewport'),
+  weekGrid: document.getElementById('week-grid'),
+
+  // Aylık Plan Drawer
+  monthlyView: document.getElementById('monthly-view'),
+  btnCloseMonthly: document.getElementById('btn-close-monthly'),
+  btnPrevMonthPlan: document.getElementById('btn-prev-month-plan'),
+  btnNextMonthPlan: document.getElementById('btn-next-month-plan'),
+  monthlyPlanLabel: document.getElementById('monthly-plan-label'),
+  btnAddMonthlyTask: document.getElementById('btn-add-monthly-task'),
+  monthlyTaskBody: document.getElementById('monthly-task-body'),
+  monthlyNotesInput: document.getElementById('monthly-notes-input'),
+  monthlyNoteStatus: document.getElementById('monthly-note-status'),
+
+  // Arama
+  searchOverlay: document.getElementById('search-overlay'),
+  searchInput: document.getElementById('search-input'),
+  searchResults: document.getElementById('search-results'),
+  btnCloseSearch: document.getElementById('btn-close-search'),
+
+  // Takvim Modalı
+  calendarModal: document.getElementById('calendar-modal'),
+  btnCalPrev: document.getElementById('btn-cal-prev'),
+  btnCalNext: document.getElementById('btn-cal-next'),
+  calMonthTitle: document.getElementById('cal-month-title'),
+  btnCalToday: document.getElementById('btn-cal-today'),
+  btnCloseCalendar: document.getElementById('btn-close-calendar'),
+  calDaysGrid: document.getElementById('cal-days-grid'),
+
+  // Görev Modalı
+  taskModal: document.getElementById('task-modal'),
+  taskModalTitle: document.getElementById('task-modal-title'),
+  taskModalSubtitle: document.getElementById('task-modal-subtitle'),
+  btnCloseTask: document.getElementById('btn-close-task'),
+  taskForm: document.getElementById('task-form'),
+  taskTextInput: document.getElementById('task-text-input'),
+  taskPinCheckbox: document.getElementById('task-pin-checkbox'),
+  btnDeleteTask: document.getElementById('btn-delete-task'),
+  btnOpenGcalTemplate: document.getElementById('btn-open-gcal-template'),
+  btnCancelTask: document.getElementById('btn-cancel-task'),
+
+  // Ayarlar & Senkronizasyon Modalı
+  settingsModal: document.getElementById('settings-modal'),
+  btnCloseSettings: document.getElementById('btn-close-settings'),
+  gcalStatusBadge: document.getElementById('gcal-status-badge'),
+  gcalStatusDesc: document.getElementById('gcal-status-desc'),
+  gcalClientIdInput: document.getElementById('gcal-client-id-input'),
+  btnSaveGcalClient: document.getElementById('btn-save-gcal-client'),
+  gcalAutosyncCheckbox: document.getElementById('gcal-autosync-checkbox'),
+  btnGcalConnect: document.getElementById('btn-gcal-connect'),
+  btnGcalDisconnect: document.getElementById('btn-gcal-disconnect'),
+  btnGcalSyncAll: document.getElementById('btn-gcal-sync-all'),
+  notifPermissionBadge: document.getElementById('notif-permission-badge'),
+  pinnedTasksList: document.getElementById('pinned-tasks-list'),
+  btnRefreshPinned: document.getElementById('btn-refresh-pinned'),
+  btnUnpinAll: document.getElementById('btn-unpin-all'),
+  firebaseStatusBadge: document.getElementById('firebase-status-badge'),
+  firebaseStatusDesc: document.getElementById('firebase-status-desc'),
+  syncKeyInput: document.getElementById('sync-key-input'),
+  btnSaveSyncKey: document.getElementById('btn-save-sync-key'),
+  btnGoTodayMenu: document.getElementById('btn-go-today-menu'),
+  btnExportJson: document.getElementById('btn-export-json'),
+  inputImportJson: document.getElementById('input-import-json'),
+  btnInstallPwa: document.getElementById('btn-install-pwa'),
+
+  toast: document.getElementById('toast')
+};
+
+const today = new Date();
+let activeWeekMonday = getMondayOfWeek(today);
+let calendarCursor = { year: today.getFullYear(), month: today.getMonth() };
+let monthlyCursor = { year: today.getFullYear(), month: today.getMonth() };
+
+let editingContext = null; // { scope: 'weekly'|'monthly', dateKey, taskId|null }
+let deferredInstallPrompt = null;
+let toastTimer = null;
+let noteSaveTimer = null;
+
+const notifier = new PinNotificationManager();
+
+const gcal = new GoogleCalendarSync({
+  onStatusChange: (status) => {
+    updateGcalStatusUI(status);
+  }
+});
+
+const storage = new AgendaStorage({
+  onRemoteUpdate: () => {
+    renderAll();
+    showToast('Bulut verileri güncellendi');
+  },
+  onStatusChange: (status) => {
+    updateSyncStatusUI(status);
+  }
+});
+
+/* ==========================================================================
+   Toast & Yardımcı UI Fonksiyonları
+   ========================================================================== */
+
+function showToast(message, duration = 2400) {
+  el.toast.textContent = message;
+  el.toast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.toast.classList.add('hidden');
+  }, duration);
+}
+
+function updateSyncStatusUI(status) {
+  el.syncDot.className = 'sync-dot';
+  if (status.mode === 'synced' || gcal.isConnected()) el.syncDot.classList.add('synced');
+  else if (status.mode === 'syncing' || status.mode === 'connecting') el.syncDot.classList.add('syncing');
+  else if (status.mode === 'error') el.syncDot.classList.add('error');
+  el.syncDot.title = gcal.isConnected() ? `${status.label} · Google Takvim Bağlı` : status.label;
+
+  el.firebaseStatusBadge.textContent = status.label;
+  el.firebaseStatusBadge.className = 'status-pill';
+  if (status.mode === 'synced') el.firebaseStatusBadge.classList.add('ok');
+  else if (status.mode === 'syncing' || status.mode === 'connecting') el.firebaseStatusBadge.classList.add('warn');
+  else if (status.mode === 'error') el.firebaseStatusBadge.classList.add('err');
+
+  el.firebaseStatusDesc.textContent = status.detail;
+}
+
+function updateGcalStatusUI(status) {
+  if (!el.gcalStatusBadge) return;
+  el.gcalStatusBadge.textContent = status.label;
+  el.gcalStatusBadge.className = 'status-pill';
+  if (status.state === 'connected') el.gcalStatusBadge.classList.add('ok');
+  else if (status.state === 'disconnected') el.gcalStatusBadge.classList.add('warn');
+
+  el.gcalStatusDesc.textContent = status.detail;
+
+  const connected = status.state === 'connected';
+  el.btnGcalConnect.classList.toggle('hidden', connected);
+  el.btnGcalDisconnect.classList.toggle('hidden', !connected);
+  el.gcalAutosyncCheckbox.checked = Boolean(status.autoSync);
+
+  if (typeof storage !== 'undefined') {
+    updateSyncStatusUI(storage.getStatus());
+  }
+}
+
+async function syncWeeklyTaskToGcal(dateKey, taskId) {
+  if (!gcal.isConnected() || !gcal.autoSync) return;
+  const list = [...getTasksList('weekly', dateKey)];
+  const idx = list.findIndex((t) => t.id === taskId);
+  if (idx === -1) return;
+
+  const res = await gcal.upsertWeeklyTaskEvent(list[idx], dateKey);
+  if (res.ok && res.eventId) {
+    const freshList = [...getTasksList('weekly', dateKey)];
+    const freshIdx = freshList.findIndex((t) => t.id === taskId);
+    if (freshIdx !== -1 && freshList[freshIdx].gcalEventId !== res.eventId) {
+      freshList[freshIdx] = { ...freshList[freshIdx], gcalEventId: res.eventId };
+      setTasksList('weekly', dateKey, freshList);
+      renderAll();
+    }
+  } else if (!res.skipped && res.error) {
+    showToast(`Google Takvim: ${res.error}`, 3400);
+  }
+}
+
+async function syncAllWeeklyTasksToGcal() {
+  if (!gcal.isConfigured()) {
+    showToast('Önce Google OAuth Client ID girip kaydetmelisin.', 3400);
+    el.gcalClientIdInput.focus();
+    return;
+  }
+
+  if (!gcal.isConnected()) {
+    const conn = await gcal.connect();
+    if (!conn.ok) {
+      showToast(conn.reason, 3600);
+      return;
+    }
+  }
+
+  const state = storage.getState();
+  const entries = [];
+  for (const [dateKey, list] of Object.entries(state.weeklyTasks || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const task of list) {
+      entries.push({ dateKey, taskId: task.id });
+    }
+  }
+
+  if (entries.length === 0) {
+    showToast('Aktarılacak haftalık görev bulunamadı.');
+    return;
+  }
+
+  el.btnGcalSyncAll.disabled = true;
+  el.btnGcalSyncAll.textContent = 'Aktarılıyor...';
+
+  let syncedCount = 0;
+  let failedCount = 0;
+  const prevAutoSync = gcal.autoSync;
+  gcal.autoSync = true;
+
+  for (const item of entries) {
+    const list = [...getTasksList('weekly', item.dateKey)];
+    const idx = list.findIndex((t) => t.id === item.taskId);
+    if (idx === -1) continue;
+
+    const res = await gcal.upsertWeeklyTaskEvent(list[idx], item.dateKey);
+    if (res.ok && res.eventId) {
+      syncedCount++;
+      if (list[idx].gcalEventId !== res.eventId) {
+        list[idx] = { ...list[idx], gcalEventId: res.eventId };
+        setTasksList('weekly', item.dateKey, list);
+      }
+    } else if (!res.skipped) {
+      failedCount++;
+    }
+  }
+
+  gcal.autoSync = prevAutoSync;
+  el.btnGcalSyncAll.disabled = false;
+  el.btnGcalSyncAll.textContent = 'Tüm Görevleri Aktar';
+  renderAll();
+
+  if (failedCount > 0) {
+    showToast(`${syncedCount} görev aktarıldı, ${failedCount} hata oluştu.`, 3600);
+  } else {
+    showToast(`${syncedCount} görev Google Takvim'e sarı tam gün etkinliği olarak aktarıldı!`);
+  }
+}
+
+/* ==========================================================================
+   Görev Verisi Erişim Yardımcıları
+   ========================================================================== */
+
+function getTasksList(scope, dateKey) {
+  const state = storage.getState();
+  const bucket = scope === 'monthly' ? state.monthlyTasks : state.weeklyTasks;
+  if (!Array.isArray(bucket[dateKey])) {
+    return [];
+  }
+  return bucket[dateKey];
+}
+
+function setTasksList(scope, dateKey, tasks) {
+  const state = storage.getState();
+  const bucket = scope === 'monthly' ? state.monthlyTasks : state.weeklyTasks;
+  if (tasks.length === 0) {
+    delete bucket[dateKey];
+  } else {
+    bucket[dateKey] = tasks;
+  }
+  storage.commit();
+}
+
+function getAllPinnedEntries() {
+  const state = storage.getState();
+  const pinned = [];
+
+  for (const [dateKey, list] of Object.entries(state.weeklyTasks || {})) {
+    if (!Array.isArray(list)) continue;
+    const dateObj = parseDateKey(dateKey);
+    const label = formatFullTurkishDate(dateObj);
+    for (const task of list) {
+      if (task.pinned && !task.completed) {
+        pinned.push({ scope: 'weekly', dateKey, label, task });
+      }
+    }
+  }
+
+  for (const [monthKey, list] of Object.entries(state.monthlyTasks || {})) {
+    if (!Array.isArray(list)) continue;
+    const { year, month } = parseMonthKey(monthKey);
+    const label = `${formatMonthLabel(year, month)} · Aylık Plan`;
+    for (const task of list) {
+      if (task.pinned && !task.completed) {
+        pinned.push({ scope: 'monthly', dateKey: monthKey, label, task });
+      }
+    }
+  }
+
+  return pinned;
+}
+
+function getLabelForContext(scope, dateKey) {
+  if (scope === 'monthly') {
+    const { year, month } = parseMonthKey(dateKey);
+    return `${formatMonthLabel(year, month)} · Aylık Plan`;
+  }
+  return formatFullTurkishDate(parseDateKey(dateKey));
+}
+
+/* ==========================================================================
+   Haftalık Görünüm Render
+   ========================================================================== */
+
+function createTaskElement(task, scope, dateKey) {
+  const row = document.createElement('div');
+  row.className = `task-item${task.completed ? ' completed' : ''}`;
+  row.dataset.taskId = task.id;
+
+  const checkBtn = document.createElement('button');
+  checkBtn.type = 'button';
+  checkBtn.className = 'task-check-btn';
+  checkBtn.setAttribute('aria-label', task.completed ? 'Tamamlanmadı olarak işaretle' : 'Tamamlandı olarak işaretle');
+  checkBtn.innerHTML = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12"></polyline>
+    </svg>
+  `;
+
+  checkBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleTaskComplete(scope, dateKey, task.id);
+  });
+
+  const textEl = document.createElement('span');
+  textEl.className = 'task-text';
+  textEl.textContent = task.text;
+
+  row.appendChild(checkBtn);
+  row.appendChild(textEl);
+
+  if (scope === 'weekly' && task.gcalEventId) {
+    const gcalDot = document.createElement('span');
+    gcalDot.className = 'task-gcal-dot';
+    gcalDot.title = "Google Takvim'de sarı tam gün etkinliği olarak kayıtlı";
+    row.appendChild(gcalDot);
+  }
+
+  if (task.pinned && !task.completed) {
+    const pinIcon = document.createElement('span');
+    pinIcon.className = 'task-pin-indicator';
+    pinIcon.title = 'Bildirim ekranına sabitli';
+    pinIcon.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+      </svg>
+    `;
+    row.appendChild(pinIcon);
+  }
+
+  row.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openTaskModal({ scope, dateKey, taskId: task.id });
+  });
+
+  return row;
+}
+
+function renderWeek(animationClass = '') {
+  const todayKey = formatDateKey(new Date());
+  const currentMondayKey = formatDateKey(getMondayOfWeek(new Date()));
+  const activeMondayKey = formatDateKey(activeWeekMonday);
+
+  // Üst bardaki aktif yıl (Perşembe günü ISO yılı temsil eder)
+  const thursday = addDays(activeWeekMonday, 3);
+  el.headerYear.textContent = String(thursday.getFullYear());
+
+  // Farklı haftadaysak "Bugün" kısa yolunu göster
+  el.btnTodayPill.classList.toggle('hidden', activeMondayKey === currentMondayKey);
+
+  el.weekGrid.innerHTML = '';
+  el.weekGrid.classList.remove('slide-left', 'slide-right');
+
+  if (animationClass) {
+    // Reflow tetikle
+    void el.weekGrid.offsetWidth;
+    el.weekGrid.classList.add(animationClass);
+  }
+
+  for (let i = 0; i < 7; i++) {
+    const date = addDays(activeWeekMonday, i);
+    const dateKey = formatDateKey(date);
+    const isToday = dateKey === todayKey;
+    const isSunday = i === 6;
+    const tasks = getTasksList('weekly', dateKey);
+
+    const card = document.createElement('article');
+    card.className = `day-card${isSunday ? ' day-sunday' : ''}${isToday ? ' is-today' : ''}`;
+    card.dataset.dateKey = dateKey;
+
+    const header = document.createElement('div');
+    header.className = 'day-card-header';
+
+    const titleGroup = document.createElement('div');
+    titleGroup.className = 'day-title-group';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'day-name';
+    nameSpan.textContent = DAY_NAMES[i];
+    titleGroup.appendChild(nameSpan);
+
+    if (isToday) {
+      const bm = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      bm.setAttribute('class', 'today-bookmark');
+      bm.setAttribute('viewBox', '0 0 24 24');
+      bm.setAttribute('fill', 'currentColor');
+      bm.setAttribute('aria-label', 'Bugün');
+      bm.innerHTML = '<path d="M6 3a2 2 0 0 0-2 2v16l8-4 8 4V5a2 2 0 0 0-2-2H6z"/>';
+      titleGroup.appendChild(bm);
+    }
+
+    const dateSpan = document.createElement('span');
+    dateSpan.className = 'day-date';
+    dateSpan.textContent = formatShortDate(date);
+
+    header.appendChild(titleGroup);
+    header.appendChild(dateSpan);
+
+    const body = document.createElement('div');
+    body.className = `day-card-body${tasks.length > 0 ? ' has-tasks' : ''}`;
+    body.setAttribute('role', 'region');
+    body.setAttribute('aria-label', `${DAY_NAMES[i]} görevleri`);
+
+    if (tasks.length > 0) {
+      for (const task of tasks) {
+        body.appendChild(createTaskElement(task, 'weekly', dateKey));
+      }
+      const filler = document.createElement('div');
+      filler.className = 'day-empty-filler';
+      filler.title = 'Yeni görev eklemek için tıkla';
+      body.appendChild(filler);
+    }
+
+    body.addEventListener('click', () => {
+      openTaskModal({ scope: 'weekly', dateKey, taskId: null });
+    });
+
+    card.appendChild(header);
+    card.appendChild(body);
+    el.weekGrid.appendChild(card);
+  }
+}
+
+/* ==========================================================================
+   Aylık Planlar Bağımsız Sayfası
+   ========================================================================== */
+
+function openMonthlyPlan() {
+  const thursday = addDays(activeWeekMonday, 3);
+  monthlyCursor = { year: thursday.getFullYear(), month: thursday.getMonth() };
+  renderMonthlyPlan();
+  el.monthlyView.classList.remove('hidden');
+  el.monthlyView.setAttribute('aria-hidden', 'false');
+}
+
+function closeMonthlyPlan() {
+  el.monthlyView.classList.add('hidden');
+  el.monthlyView.setAttribute('aria-hidden', 'true');
+}
+
+function renderMonthlyPlan() {
+  const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
+  el.monthlyPlanLabel.textContent = formatMonthLabel(monthlyCursor.year, monthlyCursor.month);
+
+  const tasks = getTasksList('monthly', monthKey);
+  el.monthlyTaskBody.innerHTML = '';
+  el.monthlyTaskBody.classList.toggle('has-tasks', tasks.length > 0);
+
+  if (tasks.length > 0) {
+    for (const task of tasks) {
+      el.monthlyTaskBody.appendChild(createTaskElement(task, 'monthly', monthKey));
+    }
+    const filler = document.createElement('div');
+    filler.className = 'day-empty-filler';
+    filler.title = 'Yeni aylık hedef eklemek için tıkla';
+    el.monthlyTaskBody.appendChild(filler);
+  }
+
+  const notes = storage.getState().monthlyNotes?.[monthKey] || '';
+  if (document.activeElement !== el.monthlyNotesInput) {
+    el.monthlyNotesInput.value = notes;
+  }
+  el.monthlyNoteStatus.textContent = 'Otomatik kaydedilir';
+}
+
+/* ==========================================================================
+   Görev CRUD & Bildirim Sabitleme
+   ========================================================================== */
+
+function updateGcalTemplateLink() {
+  if (!editingContext || editingContext.scope !== 'weekly') {
+    el.btnOpenGcalTemplate.classList.add('hidden');
+    return;
+  }
+  const text = el.taskTextInput.value.trim();
+  if (!text) {
+    el.btnOpenGcalTemplate.classList.add('hidden');
+    return;
+  }
+  el.btnOpenGcalTemplate.href = buildGoogleCalendarTemplateUrl(text, editingContext.dateKey);
+  el.btnOpenGcalTemplate.classList.remove('hidden');
+}
+
+function openTaskModal({ scope, dateKey, taskId }) {
+  editingContext = { scope, dateKey, taskId };
+  const label = getLabelForContext(scope, dateKey);
+
+  const pinDesc = el.taskModal.querySelector('.pin-toggle-desc');
+  if (taskId) {
+    const task = getTasksList(scope, dateKey).find((t) => t.id === taskId);
+    if (!task) return;
+    el.taskModalTitle.textContent = 'Görevi Düzenle';
+    el.taskModalSubtitle.textContent = label;
+    el.taskTextInput.value = task.text;
+    el.taskPinCheckbox.checked = Boolean(task.pinned && !task.completed);
+    el.taskPinCheckbox.disabled = Boolean(task.completed);
+    if (pinDesc) {
+      pinDesc.textContent = task.completed
+        ? 'Tamamlanan görev sabitlenemez (önce tik işaretini kaldır)'
+        : 'Ücretsiz PWA bildirimi olarak bildirim çubuğunda tutar';
+    }
+    el.btnDeleteTask.classList.remove('hidden');
+  } else {
+    el.taskModalTitle.textContent = scope === 'monthly' ? 'Yeni Aylık Hedef' : 'Yeni Görev';
+    el.taskModalSubtitle.textContent = label;
+    el.taskTextInput.value = '';
+    el.taskPinCheckbox.checked = false;
+    el.taskPinCheckbox.disabled = false;
+    if (pinDesc) {
+      pinDesc.textContent = 'Ücretsiz PWA bildirimi olarak bildirim çubuğunda tutar';
+    }
+    el.btnDeleteTask.classList.add('hidden');
+  }
+
+  updateGcalTemplateLink();
+  el.taskModal.classList.remove('hidden');
+  el.taskModal.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    el.taskTextInput.focus();
+    const len = el.taskTextInput.value.length;
+    el.taskTextInput.setSelectionRange(len, len);
+  });
+}
+
+function closeTaskModal() {
+  el.taskModal.classList.add('hidden');
+  el.taskModal.setAttribute('aria-hidden', 'true');
+  editingContext = null;
+}
+
+async function saveTaskFromModal() {
+  if (!editingContext) return;
+  const text = el.taskTextInput.value.trim();
+  if (!text) return;
+
+  const { scope, dateKey, taskId } = editingContext;
+  const wantPinned = el.taskPinCheckbox.checked;
+  const list = [...getTasksList(scope, dateKey)];
+  const now = Date.now();
+  let targetTask;
+  let wasPinned = false;
+
+  if (taskId) {
+    const idx = list.findIndex((t) => t.id === taskId);
+    if (idx === -1) return;
+    wasPinned = Boolean(list[idx].pinned);
+    targetTask = {
+      ...list[idx],
+      text,
+      pinned: wantPinned && !list[idx].completed,
+      updatedAt: now
+    };
+    list[idx] = targetTask;
+  } else {
+    targetTask = {
+      id: generateId(scope === 'monthly' ? 'm' : 'w'),
+      text,
+      completed: false,
+      pinned: wantPinned,
+      createdAt: now,
+      updatedAt: now
+    };
+    list.push(targetTask);
+  }
+
+  // Önce veriyi anında kaydet ve modalı kapat (bildirim çağrısı asla kaydı bloklamasın)
+  setTasksList(scope, dateKey, list);
+  closeTaskModal();
+  renderAll();
+
+  // Google Takvim otomatik senkronizasyonu (haftalık görevler -> sarı tam gün etkinlik)
+  if (scope === 'weekly') {
+    syncWeeklyTaskToGcal(dateKey, targetTask.id);
+  }
+
+  // Bildirim sabitleme veya kaldırma işlemi
+  if (targetTask.pinned) {
+    const res = await notifier.pinTask({
+      task: targetTask,
+      scope,
+      dateKey,
+      label: getLabelForContext(scope, dateKey)
+    });
+    if (!res.ok) {
+      const currentList = [...getTasksList(scope, dateKey)];
+      const i = currentList.findIndex((t) => t.id === targetTask.id);
+      if (i !== -1) {
+        currentList[i] = { ...currentList[i], pinned: false };
+        setTasksList(scope, dateKey, currentList);
+        renderAll();
+      }
+      showToast(res.reason, 3600);
+    } else {
+      showToast('Görev bildirim ekranına sabitlendi');
+    }
+  } else if (wasPinned) {
+    notifier.unpinTask(targetTask.id);
+    showToast('Bildirim sabitlemesi kaldırıldı');
+  }
+}
+
+function deleteEditingTask() {
+  if (!editingContext || !editingContext.taskId) return;
+  const { scope, dateKey, taskId } = editingContext;
+  const existing = getTasksList(scope, dateKey).find((t) => t.id === taskId);
+  const wasPinned = Boolean(existing?.pinned);
+  const gcalEventId = existing?.gcalEventId || null;
+  const list = getTasksList(scope, dateKey).filter((t) => t.id !== taskId);
+
+  setTasksList(scope, dateKey, list);
+  closeTaskModal();
+  renderAll();
+  showToast('Görev silindi');
+
+  if (wasPinned) {
+    notifier.unpinTask(taskId);
+  }
+  if (scope === 'weekly' && gcalEventId) {
+    gcal.deleteWeeklyTaskEvent(gcalEventId);
+  }
+}
+
+function toggleTaskComplete(scope, dateKey, taskId) {
+  const list = [...getTasksList(scope, dateKey)];
+  const idx = list.findIndex((t) => t.id === taskId);
+  if (idx === -1) return;
+
+  const nextCompleted = !list[idx].completed;
+  const wasPinned = Boolean(list[idx].pinned);
+
+  list[idx] = {
+    ...list[idx],
+    completed: nextCompleted,
+    pinned: nextCompleted ? false : wasPinned,
+    updatedAt: Date.now()
+  };
+
+  setTasksList(scope, dateKey, list);
+  renderAll();
+
+  if (nextCompleted && wasPinned) {
+    notifier.unpinTask(taskId);
+  }
+  if (scope === 'weekly') {
+    syncWeeklyTaskToGcal(dateKey, taskId);
+  }
+}
+
+function unpinSpecificTask(scope, dateKey, taskId) {
+  const list = [...getTasksList(scope, dateKey)];
+  const idx = list.findIndex((t) => t.id === taskId);
+  if (idx !== -1) {
+    list[idx] = { ...list[idx], pinned: false, updatedAt: Date.now() };
+    setTasksList(scope, dateKey, list);
+  }
+  renderAll();
+  showToast('Bildirim sabitlemesi kaldırıldı');
+  notifier.unpinTask(taskId);
+}
+
+async function refreshAllPinnedNotifications() {
+  const pinned = getAllPinnedEntries();
+  if (pinned.length === 0) {
+    showToast('Sabitlenmiş görev bulunmuyor');
+    return;
+  }
+
+  let count = 0;
+  for (const entry of pinned) {
+    const res = await notifier.pinTask(entry);
+    if (!res.ok) {
+      showToast(res.reason, 3600);
+      return;
+    }
+    count++;
+  }
+  renderPinnedSection();
+  showToast(`${count} sabit bildirim yenilendi`);
+}
+
+function unpinAllTasks() {
+  const state = storage.getState();
+  let changed = false;
+
+  for (const list of Object.values(state.weeklyTasks || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const task of list) {
+      if (task.pinned) {
+        task.pinned = false;
+        changed = true;
+      }
+    }
+  }
+  for (const list of Object.values(state.monthlyTasks || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const task of list) {
+      if (task.pinned) {
+        task.pinned = false;
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    storage.commit();
+    renderAll();
+    showToast('Tüm bildirim sabitlemeleri kaldırıldı');
+  } else {
+    showToast('Sabitlenmiş bildirim yok');
+  }
+  notifier.unpinAll();
+}
+
+/* ==========================================================================
+   Aylık Takvim Seçici Modalı
+   ========================================================================== */
+
+function openCalendarModal() {
+  const thursday = addDays(activeWeekMonday, 3);
+  calendarCursor = { year: thursday.getFullYear(), month: thursday.getMonth() };
+  renderCalendarModal();
+  el.calendarModal.classList.remove('hidden');
+  el.calendarModal.setAttribute('aria-hidden', 'false');
+}
+
+function closeCalendarModal() {
+  el.calendarModal.classList.add('hidden');
+  el.calendarModal.setAttribute('aria-hidden', 'true');
+}
+
+function renderCalendarModal() {
+  const { year, month } = calendarCursor;
+  el.calMonthTitle.textContent = formatMonthLabel(year, month);
+  el.calDaysGrid.innerHTML = '';
+
+  const firstDay = new Date(year, month, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7; // Pzt=0
+  const gridStart = new Date(year, month, 1 - startOffset);
+
+  const todayKey = formatDateKey(new Date());
+  const activeWeekStartKey = formatDateKey(activeWeekMonday);
+  const activeWeekEndKey = formatDateKey(addDays(activeWeekMonday, 6));
+  const weeklyTasks = storage.getState().weeklyTasks || {};
+
+  for (let i = 0; i < 42; i++) {
+    const cellDate = addDays(gridStart, i);
+    const cellKey = formatDateKey(cellDate);
+    const isOtherMonth = cellDate.getMonth() !== month;
+    const isToday = cellKey === todayKey;
+    const inActiveWeek = cellKey >= activeWeekStartKey && cellKey <= activeWeekEndKey;
+    const hasTasks = Array.isArray(weeklyTasks[cellKey]) && weeklyTasks[cellKey].length > 0;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cal-day-cell';
+    if (isOtherMonth) btn.classList.add('other-month');
+    if (inActiveWeek) btn.classList.add('in-active-week');
+    if (isToday) btn.classList.add('is-today');
+
+    const num = document.createElement('span');
+    num.textContent = String(cellDate.getDate());
+    btn.appendChild(num);
+
+    if (hasTasks) {
+      const dot = document.createElement('span');
+      dot.className = 'cal-day-dot';
+      btn.appendChild(dot);
+    }
+
+    btn.addEventListener('click', () => {
+      activeWeekMonday = getMondayOfWeek(cellDate);
+      closeCalendarModal();
+      renderWeek();
+      flashDayCard(cellKey);
+    });
+
+    el.calDaysGrid.appendChild(btn);
+  }
+}
+
+function flashDayCard(dateKey) {
+  requestAnimationFrame(() => {
+    const card = el.weekGrid.querySelector(`[data-date-key="${dateKey}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    card.classList.add('highlight-flash');
+    setTimeout(() => card.classList.remove('highlight-flash'), 1200);
+  });
+}
+
+/* ==========================================================================
+   Global Arama Katmanı
+   ========================================================================== */
+
+function openSearchOverlay() {
+  el.searchOverlay.classList.remove('hidden');
+  el.searchOverlay.setAttribute('aria-hidden', 'false');
+  el.searchInput.value = '';
+  renderSearchResults('');
+  requestAnimationFrame(() => el.searchInput.focus());
+}
+
+function closeSearchOverlay() {
+  el.searchOverlay.classList.add('hidden');
+  el.searchOverlay.setAttribute('aria-hidden', 'true');
+}
+
+function highlightMatch(text, query) {
+  const safeText = escapeHtml(text);
+  const safeQuery = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!safeQuery) return safeText;
+  const regex = new RegExp(`(${safeQuery})`, 'gi');
+  return safeText.replace(regex, '<mark class="search-highlight">$1</mark>');
+}
+
+function renderSearchResults(rawQuery) {
+  const query = rawQuery.trim();
+  if (!query) {
+    el.searchResults.innerHTML = '<p class="empty-hint">Aramak istediğin kelimeyi yaz.</p>';
+    return;
+  }
+
+  const qLower = query.toLocaleLowerCase('tr-TR');
+  const state = storage.getState();
+  const matches = [];
+
+  // Haftalık görevlerde ara
+  for (const [dateKey, tasks] of Object.entries(state.weeklyTasks || {})) {
+    if (!Array.isArray(tasks)) continue;
+    const dateObj = parseDateKey(dateKey);
+    const dateLabel = formatFullTurkishDate(dateObj);
+    for (const task of tasks) {
+      if ((task.text || '').toLocaleLowerCase('tr-TR').includes(qLower)) {
+        matches.push({
+          scope: 'weekly',
+          dateKey,
+          sortKey: dateKey,
+          dateLabel,
+          text: task.text,
+          completed: Boolean(task.completed)
+        });
+      }
+    }
+  }
+
+  // Aylık hedeflerde ara
+  for (const [monthKey, tasks] of Object.entries(state.monthlyTasks || {})) {
+    if (!Array.isArray(tasks)) continue;
+    const { year, month } = parseMonthKey(monthKey);
+    const dateLabel = `${formatMonthLabel(year, month)} · Aylık Plan`;
+    for (const task of tasks) {
+      if ((task.text || '').toLocaleLowerCase('tr-TR').includes(qLower)) {
+        matches.push({
+          scope: 'monthly',
+          dateKey: monthKey,
+          sortKey: `${monthKey}-99`,
+          dateLabel,
+          text: task.text,
+          completed: Boolean(task.completed)
+        });
+      }
+    }
+  }
+
+  // Aylık notlarda ara
+  for (const [monthKey, noteText] of Object.entries(state.monthlyNotes || {})) {
+    if (!noteText || !noteText.toLocaleLowerCase('tr-TR').includes(qLower)) continue;
+    const { year, month } = parseMonthKey(monthKey);
+    matches.push({
+      scope: 'monthly',
+      dateKey: monthKey,
+      sortKey: `${monthKey}-98`,
+      dateLabel: `${formatMonthLabel(year, month)} · Aylık Not`,
+      text: noteText.slice(0, 140),
+      completed: false
+    });
+  }
+
+  matches.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+
+  if (matches.length === 0) {
+    el.searchResults.innerHTML = '<p class="empty-hint">Eşleşen görev veya not bulunamadı.</p>';
+    return;
+  }
+
+  el.searchResults.innerHTML = '';
+  for (const item of matches) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `search-result-item${item.completed ? ' completed' : ''}`;
+    btn.innerHTML = `
+      <div class="search-result-top">
+        <span class="search-result-date">${escapeHtml(item.dateLabel)}</span>
+        <span class="search-result-status">${item.completed ? 'Tamamlandı' : 'Aktif'}</span>
+      </div>
+      <div class="search-result-text">${highlightMatch(item.text, query)}</div>
+    `;
+
+    btn.addEventListener('click', () => {
+      closeSearchOverlay();
+      if (item.scope === 'weekly') {
+        closeMonthlyPlan();
+        activeWeekMonday = getMondayOfWeek(parseDateKey(item.dateKey));
+        renderWeek();
+        flashDayCard(item.dateKey);
+      } else {
+        const { year, month } = parseMonthKey(item.dateKey);
+        monthlyCursor = { year, month };
+        renderMonthlyPlan();
+        el.monthlyView.classList.remove('hidden');
+        el.monthlyView.setAttribute('aria-hidden', 'false');
+      }
+    });
+
+    el.searchResults.appendChild(btn);
+  }
+}
+
+/* ==========================================================================
+   Ayarlar, Senkronizasyon & Sabitlenen Bildirimler Modalı
+   ========================================================================== */
+
+function openSettingsModal() {
+  el.syncKeyInput.value = storage.getSyncKey();
+  el.gcalClientIdInput.value = gcal.getClientId();
+  updateGcalStatusUI(gcal.getStatus());
+  updateSyncStatusUI(storage.getStatus());
+  renderPinnedSection();
+  el.settingsModal.classList.remove('hidden');
+  el.settingsModal.setAttribute('aria-hidden', 'false');
+}
+
+function closeSettingsModal() {
+  el.settingsModal.classList.add('hidden');
+  el.settingsModal.setAttribute('aria-hidden', 'true');
+}
+
+function renderPinnedSection() {
+  const pinned = getAllPinnedEntries();
+
+  // Header rozeti güncelle
+  el.pinnedBadge.textContent = String(pinned.length);
+  el.pinnedBadge.classList.toggle('hidden', pinned.length === 0);
+
+  // Bildirim izni rozeti
+  const perm = notifier.getPermission();
+  el.notifPermissionBadge.className = 'status-pill';
+  if (perm === 'granted') {
+    el.notifPermissionBadge.textContent = 'İzin Açık';
+    el.notifPermissionBadge.classList.add('ok');
+  } else if (perm === 'denied') {
+    el.notifPermissionBadge.textContent = 'Engelli';
+    el.notifPermissionBadge.classList.add('err');
+  } else if (perm === 'unsupported') {
+    el.notifPermissionBadge.textContent = 'Desteklenmiyor';
+    el.notifPermissionBadge.classList.add('warn');
+  } else {
+    el.notifPermissionBadge.textContent = 'İzin Bekliyor';
+    el.notifPermissionBadge.classList.add('warn');
+  }
+
+  el.pinnedTasksList.innerHTML = '';
+  if (pinned.length === 0) {
+    el.pinnedTasksList.innerHTML = '<p class="empty-hint">Bildirim ekranına sabitlenmiş görev yok.</p>';
+    return;
+  }
+
+  for (const entry of pinned) {
+    const item = document.createElement('div');
+    item.className = 'pinned-list-item';
+
+    const meta = document.createElement('div');
+    meta.className = 'pinned-list-meta';
+
+    const txt = document.createElement('span');
+    txt.className = 'pinned-list-text';
+    txt.textContent = entry.task.text;
+
+    const dt = document.createElement('span');
+    dt.className = 'pinned-list-date';
+    dt.textContent = entry.label;
+
+    meta.appendChild(txt);
+    meta.appendChild(dt);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-sm';
+    removeBtn.textContent = 'Kaldır';
+    removeBtn.addEventListener('click', () => {
+      unpinSpecificTask(entry.scope, entry.dateKey, entry.task.id);
+    });
+
+    item.appendChild(meta);
+    item.appendChild(removeBtn);
+    el.pinnedTasksList.appendChild(item);
+  }
+}
+
+/* ==========================================================================
+   Hafta Değiştirme & Dokunmatik Swipe
+   ========================================================================== */
+
+function changeWeek(deltaWeeks) {
+  activeWeekMonday = addDays(activeWeekMonday, deltaWeeks * 7);
+  renderWeek(deltaWeeks > 0 ? 'slide-left' : 'slide-right');
+}
+
+function goToToday() {
+  activeWeekMonday = getMondayOfWeek(new Date());
+  renderWeek();
+  flashDayCard(formatDateKey(new Date()));
+}
+
+function setupSwipeNavigation() {
+  let startX = 0;
+  let startY = 0;
+  let tracking = false;
+
+  el.weekViewport.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      tracking = true;
+    },
+    { passive: true }
+  );
+
+  el.weekViewport.addEventListener(
+    'touchend',
+    (e) => {
+      if (!tracking || e.changedTouches.length === 0) return;
+      tracking = false;
+
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0) {
+          changeWeek(1);
+        } else {
+          changeWeek(-1);
+        }
+      }
+    },
+    { passive: true }
+  );
+}
+
+/* ==========================================================================
+   Tüm Arayüzü Güncelle
+   ========================================================================== */
+
+function renderAll() {
+  renderWeek();
+  if (!el.monthlyView.classList.contains('hidden')) {
+    renderMonthlyPlan();
+  }
+  if (!el.calendarModal.classList.contains('hidden')) {
+    renderCalendarModal();
+  }
+  renderPinnedSection();
+}
+
+/* ==========================================================================
+   Bildirim Aksiyonlarını İşleme (Service Worker -> Uygulama)
+   ========================================================================== */
+
+async function handleNotificationAction({ action, taskId, scope, dateKey }) {
+  if (!action || !taskId || !scope || !dateKey) return;
+  if (action === 'complete') {
+    const task = getTasksList(scope, dateKey).find((t) => t.id === taskId);
+    if (task && !task.completed) {
+      await toggleTaskComplete(scope, dateKey, taskId);
+      showToast('Görev bildirimden tamamlandı');
+    }
+  } else if (action === 'unpin') {
+    await unpinSpecificTask(scope, dateKey, taskId);
+  }
+}
+
+function processPendingUrlNotifAction() {
+  const params = new URLSearchParams(window.location.search);
+  const action = params.get('notifAction');
+  if (!action) return;
+
+  handleNotificationAction({
+    action,
+    taskId: params.get('taskId'),
+    scope: params.get('scope'),
+    dateKey: params.get('dateKey')
+  });
+
+  // URL'yi temizle
+  const cleanUrl = window.location.pathname + window.location.hash;
+  window.history.replaceState({}, '', cleanUrl);
+}
+
+/* ==========================================================================
+   Olay Dinleyicileri
+   ========================================================================== */
+
+function bindEvents() {
+  // Header
+  el.btnCalendar.addEventListener('click', openCalendarModal);
+  el.btnSearch.addEventListener('click', openSearchOverlay);
+  el.btnPrevWeek.addEventListener('click', () => changeWeek(-1));
+  el.btnNextWeek.addEventListener('click', () => changeWeek(1));
+  el.btnTodayPill.addEventListener('click', goToToday);
+  el.btnPinnedQuick.addEventListener('click', openSettingsModal);
+  el.btnMonthlyPlan.addEventListener('click', openMonthlyPlan);
+  el.btnMenu.addEventListener('click', openSettingsModal);
+
+  // Aylık Plan Drawer
+  el.btnCloseMonthly.addEventListener('click', closeMonthlyPlan);
+  el.btnPrevMonthPlan.addEventListener('click', () => {
+    const d = new Date(monthlyCursor.year, monthlyCursor.month - 1, 1);
+    monthlyCursor = { year: d.getFullYear(), month: d.getMonth() };
+    renderMonthlyPlan();
+  });
+  el.btnNextMonthPlan.addEventListener('click', () => {
+    const d = new Date(monthlyCursor.year, monthlyCursor.month + 1, 1);
+    monthlyCursor = { year: d.getFullYear(), month: d.getMonth() };
+    renderMonthlyPlan();
+  });
+  el.btnAddMonthlyTask.addEventListener('click', () => {
+    const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
+    openTaskModal({ scope: 'monthly', dateKey: monthKey, taskId: null });
+  });
+  el.monthlyTaskBody.addEventListener('click', () => {
+    const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
+    openTaskModal({ scope: 'monthly', dateKey: monthKey, taskId: null });
+  });
+  el.monthlyNotesInput.addEventListener('input', () => {
+    const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
+    const val = el.monthlyNotesInput.value;
+    const state = storage.getState();
+    if (!val.trim()) {
+      delete state.monthlyNotes[monthKey];
+    } else {
+      state.monthlyNotes[monthKey] = val;
+    }
+    el.monthlyNoteStatus.textContent = 'Kaydediliyor...';
+    storage.commit({ debounceCloud: true });
+    clearTimeout(noteSaveTimer);
+    noteSaveTimer = setTimeout(() => {
+      el.monthlyNoteStatus.textContent = 'Kaydedildi';
+    }, 450);
+  });
+
+  // Arama
+  el.btnCloseSearch.addEventListener('click', closeSearchOverlay);
+  el.searchOverlay.addEventListener('click', (e) => {
+    if (e.target === el.searchOverlay) closeSearchOverlay();
+  });
+  el.searchInput.addEventListener('input', (e) => renderSearchResults(e.target.value));
+
+  // Takvim Modalı
+  el.btnCloseCalendar.addEventListener('click', closeCalendarModal);
+  el.calendarModal.addEventListener('click', (e) => {
+    if (e.target === el.calendarModal) closeCalendarModal();
+  });
+  el.btnCalPrev.addEventListener('click', () => {
+    const d = new Date(calendarCursor.year, calendarCursor.month - 1, 1);
+    calendarCursor = { year: d.getFullYear(), month: d.getMonth() };
+    renderCalendarModal();
+  });
+  el.btnCalNext.addEventListener('click', () => {
+    const d = new Date(calendarCursor.year, calendarCursor.month + 1, 1);
+    calendarCursor = { year: d.getFullYear(), month: d.getMonth() };
+    renderCalendarModal();
+  });
+  el.btnCalToday.addEventListener('click', () => {
+    closeCalendarModal();
+    goToToday();
+  });
+
+  // Görev Modalı
+  el.btnCloseTask.addEventListener('click', closeTaskModal);
+  el.btnCancelTask.addEventListener('click', closeTaskModal);
+  el.taskModal.addEventListener('click', (e) => {
+    if (e.target === el.taskModal) closeTaskModal();
+  });
+  el.btnDeleteTask.addEventListener('click', deleteEditingTask);
+  el.taskForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveTaskFromModal();
+  });
+  el.taskTextInput.addEventListener('input', updateGcalTemplateLink);
+  el.taskTextInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      saveTaskFromModal();
+    }
+  });
+
+  // Ayarlar & Senkronizasyon Modalı
+  el.btnCloseSettings.addEventListener('click', closeSettingsModal);
+  el.settingsModal.addEventListener('click', (e) => {
+    if (e.target === el.settingsModal) closeSettingsModal();
+  });
+
+  // Google Takvim Kontrolleri
+  el.btnSaveGcalClient.addEventListener('click', () => {
+    const valid = gcal.setClientId(el.gcalClientIdInput.value);
+    if (valid) {
+      showToast('Google Client ID kaydedildi. Şimdi bağlanabilirsin.');
+    } else if (!el.gcalClientIdInput.value.trim()) {
+      showToast('Google Client ID temizlendi');
+    } else {
+      showToast('Geçerli bir Google Client ID gir (...apps.googleusercontent.com)', 3500);
+    }
+  });
+  el.gcalAutosyncCheckbox.addEventListener('change', (e) => {
+    gcal.setAutoSync(e.target.checked);
+    showToast(e.target.checked ? 'Otomatik Google Takvim eşitleme açık' : 'Otomatik eşitleme kapalı');
+  });
+  el.btnGcalConnect.addEventListener('click', async () => {
+    const res = await gcal.connect();
+    if (res.ok) {
+      showToast(`Google Takvim bağlandı (${gcal.getAccountHint()})`);
+    } else {
+      showToast(res.reason, 4000);
+    }
+  });
+  el.btnGcalDisconnect.addEventListener('click', () => {
+    gcal.disconnect();
+    showToast('Google Takvim bağlantısı kesildi');
+  });
+  el.btnGcalSyncAll.addEventListener('click', syncAllWeeklyTasksToGcal);
+  el.btnRefreshPinned.addEventListener('click', refreshAllPinnedNotifications);
+  el.btnUnpinAll.addEventListener('click', unpinAllTasks);
+  el.btnSaveSyncKey.addEventListener('click', () => {
+    const saved = storage.setSyncKey(el.syncKeyInput.value);
+    el.syncKeyInput.value = saved;
+    showToast(`Senkronizasyon kodu güncellendi: ${saved}`);
+  });
+  el.btnGoTodayMenu.addEventListener('click', () => {
+    closeSettingsModal();
+    closeMonthlyPlan();
+    goToToday();
+  });
+  el.btnExportJson.addEventListener('click', () => {
+    const blob = new Blob([storage.exportJSON()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ajandam-yedek-${formatDateKey(new Date())}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Yedek dosyası indirildi');
+  });
+  el.inputImportJson.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      storage.importJSON(text);
+      renderAll();
+      showToast('Yedek başarıyla geri yüklendi');
+    } catch {
+      showToast('Geçersiz yedek dosyası', 3000);
+    } finally {
+      e.target.value = '';
+    }
+  });
+  el.btnInstallPwa.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    if (outcome === 'accepted') {
+      el.btnInstallPwa.classList.add('hidden');
+      showToast('Uygulama kuruluyor...');
+    }
+    deferredInstallPrompt = null;
+  });
+
+  // Klavye kısayolları
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
+
+    if (e.key === 'Escape') {
+      if (!el.taskModal.classList.contains('hidden')) closeTaskModal();
+      else if (!el.searchOverlay.classList.contains('hidden')) closeSearchOverlay();
+      else if (!el.calendarModal.classList.contains('hidden')) closeCalendarModal();
+      else if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
+      else if (!el.monthlyView.classList.contains('hidden')) closeMonthlyPlan();
+      return;
+    }
+
+    const anyModalOpen =
+      !el.taskModal.classList.contains('hidden') ||
+      !el.searchOverlay.classList.contains('hidden') ||
+      !el.calendarModal.classList.contains('hidden') ||
+      !el.settingsModal.classList.contains('hidden') ||
+      !el.monthlyView.classList.contains('hidden');
+
+    if (isTyping || anyModalOpen) return;
+
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      changeWeek(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      changeWeek(1);
+    }
+  });
+
+  // PWA Kurulum Etkinliği
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    el.btnInstallPwa.classList.remove('hidden');
+  });
+
+  setupSwipeNavigation();
+}
+
+/* ==========================================================================
+   Service Worker Kaydı & Başlatma
+   ========================================================================== */
+
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.register('./service-worker.js');
+    notifier.setRegistration(reg);
+
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'NOTIF_ACTION') {
+        handleNotificationAction(event.data);
+      }
+    });
+  } catch (err) {
+    console.warn('Service Worker kaydı yapılamadı:', err);
+  }
+}
+
+async function init() {
+  bindEvents();
+  updateGcalStatusUI(gcal.getStatus());
+  renderAll();
+  processPendingUrlNotifAction();
+  await registerServiceWorker();
+  await storage.initCloudSync();
+}
+
+init();

@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#121212" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Minimalist karanlık temalı haftalık ve aylık ajanda uygulaması" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ajandam" />
+  <meta name="mobile-web-app-capable" content="yes" />
+
+  <title>Haftalık Ajandam</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Üst Menü (Header) -->
+    <header class="app-header">
+      <div class="header-left">
+        <button id="btn-calendar" class="icon-btn calendar-btn" type="button" aria-label="Aylık takvimi aç" title="Takvim (Aylık Görünüm)">
+          <svg class="icon-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="18" height="16.5" rx="2.5"></rect>
+            <line x1="3" y1="9.5" x2="21" y2="9.5"></line>
+            <line x1="8" y1="2.5" x2="8" y2="6"></line>
+            <line x1="16" y1="2.5" x2="16" y2="6"></line>
+            <circle cx="8" cy="13.5" r="0.9" fill="currentColor" stroke="none"></circle>
+            <circle cx="12" cy="13.5" r="0.9" fill="currentColor" stroke="none"></circle>
+            <circle cx="16" cy="13.5" r="0.9" fill="currentColor" stroke="none"></circle>
+            <circle cx="8" cy="17" r="0.9" fill="currentColor" stroke="none"></circle>
+            <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none"></circle>
+          </svg>
+          <span id="header-year" class="calendar-year">2026</span>
+        </button>
+
+        <button id="btn-search" class="icon-btn" type="button" aria-label="Görevlerde ara" title="Görevlerde Ara">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+          </svg>
+        </button>
+
+        <div class="week-nav-desktop" aria-label="Hafta geçişi">
+          <button id="btn-prev-week" class="icon-btn icon-btn-sm" type="button" aria-label="Önceki hafta" title="Önceki Hafta (Sol Ok)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <button id="btn-next-week" class="icon-btn icon-btn-sm" type="button" aria-label="Sonraki hafta" title="Sonraki Hafta (Sağ Ok)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+          <button id="btn-today-pill" class="today-pill hidden" type="button" title="Bugünün haftasına dön">Bugün</button>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <button id="btn-pinned-quick" class="icon-btn pinned-btn" type="button" aria-label="Sabitlenen bildirimler" title="Sabitlenen Bildirimler">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+          </svg>
+          <span id="pinned-badge" class="pinned-badge hidden">0</span>
+        </button>
+
+        <button id="btn-monthly-plan" class="monthly-plan-btn" type="button">Aylık Plan</button>
+
+        <button id="btn-menu" class="icon-btn menu-btn" type="button" aria-label="Menü ve ayarlar" title="Ayarlar ve Senkronizasyon">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="5.5" r="1.75"></circle>
+            <circle cx="12" cy="12" r="1.75"></circle>
+            <circle cx="12" cy="18.5" r="1.75"></circle>
+          </svg>
+          <span id="sync-dot" class="sync-dot" title="Yerel depolama"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Ana Haftalık Görünüm (Swipe Destekli) -->
+    <main id="week-viewport" class="week-viewport" aria-label="Haftalık ajanda görünümü">
+      <div id="week-grid" class="week-grid">
+        <!-- Gün kartları app.js tarafından doldurulur -->
+      </div>
+    </main>
+  </div>
+
+  <!-- Aylık Planlar Bağımsız Sayfası -->
+  <section id="monthly-view" class="full-page-drawer hidden" aria-hidden="true" aria-label="Aylık Plan">
+    <header class="drawer-header">
+      <div class="drawer-header-left">
+        <button id="btn-close-monthly" class="icon-btn" type="button" aria-label="Haftalık görünüme dön">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+        <h1 class="drawer-title">Aylık Plan</h1>
+      </div>
+
+      <div class="month-switcher">
+        <button id="btn-prev-month-plan" class="icon-btn icon-btn-sm" type="button" aria-label="Önceki ay">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+        <span id="monthly-plan-label" class="month-switcher-label">Aralık 2026</span>
+        <button id="btn-next-month-plan" class="icon-btn icon-btn-sm" type="button" aria-label="Sonraki ay">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="monthly-content">
+      <div class="monthly-section card-surface">
+        <div class="day-card-header">
+          <span class="day-name">Hedefler &amp; Yapılacaklar</span>
+          <button id="btn-add-monthly-task" class="subtle-action-btn" type="button">+ Ekle</button>
+        </div>
+        <div id="monthly-task-body" class="day-card-body monthly-task-body" data-action="add-monthly">
+          <!-- Aylık görevler buraya gelir -->
+        </div>
+      </div>
+
+      <div class="monthly-section card-surface">
+        <div class="day-card-header">
+          <span class="day-name">Aylık Notlar</span>
+          <span id="monthly-note-status" class="day-date">Otomatik kaydedilir</span>
+        </div>
+        <div class="monthly-notes-wrap">
+          <textarea
+            id="monthly-notes-input"
+            class="monthly-notes-textarea"
+            placeholder="Bu aya özel notlarını, fikirlerini veya hatırlatmalarını buraya yaz..."
+            rows="8"
+          ></textarea>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Arama Katmanı -->
+  <div id="search-overlay" class="overlay hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Görevlerde ara">
+    <div class="search-panel">
+      <div class="search-bar">
+        <svg class="search-bar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+        <input id="search-input" class="search-input" type="search" placeholder="Tüm haftalarda ve aylık planlarda ara..." autocomplete="off" />
+        <button id="btn-close-search" class="icon-btn icon-btn-sm" type="button" aria-label="Aramayı kapat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div id="search-results" class="search-results">
+        <p class="empty-hint">Aramak istediğin kelimeyi yaz.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Aylık Takvim Seçici Modalı -->
+  <div id="calendar-modal" class="overlay hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Aylık takvim">
+    <div class="modal-card calendar-modal-card">
+      <div class="modal-header">
+        <div class="calendar-nav">
+          <button id="btn-cal-prev" class="icon-btn icon-btn-sm" type="button" aria-label="Önceki ay">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <h2 id="cal-month-title" class="modal-title">Aralık 2026</h2>
+          <button id="btn-cal-next" class="icon-btn icon-btn-sm" type="button" aria-label="Sonraki ay">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+        </div>
+        <div class="modal-header-actions">
+          <button id="btn-cal-today" class="subtle-action-btn" type="button">Bugün</button>
+          <button id="btn-close-calendar" class="icon-btn icon-btn-sm" type="button" aria-label="Kapat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="cal-weekdays">
+        <span>Pzt</span><span>Sal</span><span>Çar</span><span>Per</span><span>Cum</span><span>Cmt</span><span>Paz</span>
+      </div>
+      <div id="cal-days-grid" class="cal-days-grid">
+        <!-- Takvim günleri JS ile doldurulur -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Görev Ekle / Düzenle Modalı -->
+  <div id="task-modal" class="overlay hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Görev düzenle">
+    <div class="modal-card task-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="task-modal-title" class="modal-title">Yeni Görev</h2>
+          <p id="task-modal-subtitle" class="modal-subtitle">Perşembe · 3 Ara 2026</p>
+        </div>
+        <button id="btn-close-task" class="icon-btn icon-btn-sm" type="button" aria-label="Kapat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <form id="task-form" class="task-form">
+        <textarea
+          id="task-text-input"
+          class="task-textarea"
+          rows="3"
+          placeholder="Görevi yaz..."
+          required
+        ></textarea>
+
+        <label class="pin-toggle-row" for="task-pin-checkbox">
+          <div class="pin-toggle-info">
+            <span class="pin-toggle-title">
+              <svg class="inline-pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+              </svg>
+              Bildirim ekranına sabitle
+            </span>
+            <span class="pin-toggle-desc">Ücretsiz PWA bildirimi olarak bildirim çubuğunda tutar</span>
+          </div>
+          <input id="task-pin-checkbox" class="toggle-switch" type="checkbox" />
+        </label>
+
+        <div class="modal-footer">
+          <div class="modal-footer-left">
+            <button id="btn-delete-task" class="btn btn-danger hidden" type="button">Sil</button>
+            <a id="btn-open-gcal-template" class="btn btn-ghost btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer" title="Google Takvim'de tam gün etkinlik olarak aç">
+              <span class="gcal-yellow-dot" aria-hidden="true"></span>
+              Takvim'de Aç
+            </a>
+          </div>
+          <div class="modal-footer-right">
+            <button id="btn-cancel-task" class="btn btn-ghost" type="button">İptal</button>
+            <button id="btn-save-task" class="btn btn-primary" type="submit">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Ayarlar, Senkronizasyon ve Sabitlenen Bildirimler Modalı -->
+  <div id="settings-modal" class="overlay hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Ayarlar ve Senkronizasyon">
+    <div class="modal-card settings-modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Ayarlar &amp; Senkronizasyon</h2>
+        <button id="btn-close-settings" class="icon-btn icon-btn-sm" type="button" aria-label="Kapat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <!-- Google Takvim Senkronizasyonu -->
+        <section class="settings-block">
+          <div class="settings-block-head">
+            <h3 class="gcal-heading">
+              <span class="gcal-yellow-dot" aria-hidden="true"></span>
+              Google Takvim
+            </h3>
+            <span id="gcal-status-badge" class="status-pill">Kurulum Gerekli</span>
+          </div>
+          <p id="gcal-status-desc" class="settings-note">
+            sertacgunaydin@gmail.com takvimine görevler sarı renkli tam gün etkinliği olarak eklenir.
+          </p>
+          <div class="sync-key-row">
+            <input
+              id="gcal-client-id-input"
+              class="text-input"
+              type="text"
+              placeholder="Google OAuth Client ID (....apps.googleusercontent.com)"
+              autocomplete="off"
+            />
+            <button id="btn-save-gcal-client" class="btn btn-secondary btn-sm" type="button">Kaydet</button>
+          </div>
+          <label class="gcal-autosync-row" for="gcal-autosync-checkbox">
+            <span>Görev ekle/düzenle/sil işlemlerini otomatik eşitle</span>
+            <input id="gcal-autosync-checkbox" class="toggle-switch" type="checkbox" checked />
+          </label>
+          <div class="settings-actions-row wrap">
+            <button id="btn-gcal-connect" class="btn btn-gcal btn-sm" type="button">Google Takvim'e Bağlan</button>
+            <button id="btn-gcal-disconnect" class="btn btn-ghost btn-sm hidden" type="button">Bağlantıyı Kes</button>
+            <button id="btn-gcal-sync-all" class="btn btn-secondary btn-sm" type="button">Tüm Görevleri Aktar</button>
+          </div>
+        </section>
+
+        <!-- Sabitlenen Bildirimler -->
+        <section class="settings-block">
+          <div class="settings-block-head">
+            <h3>Bildirim Ekranına Sabitlenenler</h3>
+            <span id="notif-permission-badge" class="status-pill">Kontrol ediliyor</span>
+          </div>
+          <div id="pinned-tasks-list" class="pinned-list">
+            <p class="empty-hint">Sabitlenmiş görev yok.</p>
+          </div>
+          <div class="settings-actions-row">
+            <button id="btn-refresh-pinned" class="btn btn-secondary btn-sm" type="button">Bildirimleri Yenile</button>
+            <button id="btn-unpin-all" class="btn btn-ghost btn-sm" type="button">Tümünü Kaldır</button>
+          </div>
+        </section>
+
+        <!-- Bulut Senkronizasyonu -->
+        <section class="settings-block">
+          <div class="settings-block-head">
+            <h3>Bulut Senkronizasyonu (Firebase)</h3>
+            <span id="firebase-status-badge" class="status-pill">Yerel Mod</span>
+          </div>
+          <p id="firebase-status-desc" class="settings-note">
+            Firebase anahtarları girilene kadar veriler cihazında (localStorage) güvenle saklanır.
+          </p>
+          <div class="sync-key-row">
+            <input id="sync-key-input" class="text-input" type="text" placeholder="Senkronizasyon kodu (örn: ajandam-1)" />
+            <button id="btn-save-sync-key" class="btn btn-secondary btn-sm" type="button">Uygula</button>
+          </div>
+        </section>
+
+        <!-- Yedekleme & Kurulum -->
+        <section class="settings-block">
+          <div class="settings-block-head">
+            <h3>Yedekleme &amp; Uygulama</h3>
+          </div>
+          <div class="settings-actions-row wrap">
+            <button id="btn-go-today-menu" class="btn btn-secondary btn-sm" type="button">Bugüne Git</button>
+            <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button">Yedek İndir (JSON)</button>
+            <label class="btn btn-secondary btn-sm file-btn">
+              Yedek Yükle
+              <input id="input-import-json" type="file" accept="application/json" hidden />
+            </label>
+            <button id="btn-install-pwa" class="btn btn-primary btn-sm hidden" type="button">Ana Ekrana Ekle</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bildirim / Durum Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

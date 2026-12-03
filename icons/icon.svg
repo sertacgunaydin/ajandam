@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#121212"/>
+  <rect x="76" y="108" width="360" height="328" rx="32" fill="#1E1E1E" stroke="#3A3D42" stroke-width="14"/>
+  <path d="M76 176 H436" stroke="#3A3D42" stroke-width="14"/>
+  <rect x="150" y="72" width="28" height="68" rx="14" fill="#E4E6EB"/>
+  <rect x="334" y="72" width="28" height="68" rx="14" fill="#E4E6EB"/>
+  <!-- Minimal notebook lines -->
+  <line x1="126" y1="238" x2="386" y2="238" stroke="#2E2E2E" stroke-width="10" stroke-linecap="round"/>
+  <line x1="126" y1="306" x2="386" y2="306" stroke="#2E2E2E" stroke-width="10" stroke-linecap="round"/>
+  <line x1="126" y1="374" x2="320" y2="374" stroke="#2E2E2E" stroke-width="10" stroke-linecap="round"/>
+  <!-- Green checkmark circle -->
+  <circle cx="152" cy="238" r="24" fill="#7CB342"/>
+  <path d="M141 238 L149 246 L165 229" fill="none" stroke="#121212" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Hollow task circle -->
+  <circle cx="152" cy="306" r="22" fill="#1E1E1E" stroke="#8E9299" stroke-width="7"/>
+</svg>
