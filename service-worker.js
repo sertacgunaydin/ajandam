@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ajandam-cache-v8';
+const CACHE_NAME = 'ajandam-cache-v9';
 
 const CORE_ASSETS = [
   './',
@@ -16,7 +16,9 @@ const CORE_ASSETS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/badge-96.png',
-  './icons/bjk-logo.png'
+  './icons/bjk-logo.png',
+  './icons/bjk-badge-96.png',
+  './icons/bjk-notif-192.png'
 ];
 
 self.addEventListener('install', (event) => {

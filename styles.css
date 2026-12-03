@@ -571,11 +571,25 @@ button {
 
 .task-pin-indicator {
   flex-shrink: 0;
-  width: 13px;
-  height: 13px;
-  margin-top: 2px;
-  color: var(--accent-pin);
-  opacity: 0.9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  opacity: 0.95;
+}
+
+.task-pin-logo {
+  height: 15px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.inline-pin-logo {
+  height: 16px;
+  width: auto;
+  display: block;
+  object-fit: contain;
 }
 
 .task-item.completed .task-pin-indicator {

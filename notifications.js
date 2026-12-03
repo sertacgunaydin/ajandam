@@ -86,15 +86,15 @@ export class PinNotificationManager {
     if (!perm.ok) return perm;
 
     const tag = `${TAG_PREFIX}${task.id}`;
-    const title = `📌 ${label}`;
+    const title = `${label}`;
     const options = {
       body: task.text,
       tag,
       renotify: false,
       requireInteraction: true,
       silent: true,
-      icon: './icons/icon-192.png',
-      badge: './icons/badge-96.png',
+      icon: './icons/bjk-notif-192.png',
+      badge: './icons/bjk-badge-96.png',
       data: {
         taskId: task.id,
         scope,
