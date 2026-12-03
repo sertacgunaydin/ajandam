@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ajandam-cache-v6';
+const CACHE_NAME = 'ajandam-cache-v7';
 
 const CORE_ASSETS = [
   './',
@@ -14,7 +14,8 @@ const CORE_ASSETS = [
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './icons/badge-96.png'
 ];
 
 self.addEventListener('install', (event) => {
