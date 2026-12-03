@@ -556,6 +556,14 @@ function getLabelForContext(scope, dateKey) {
   return formatFullTurkishDate(parseDateKey(dateKey));
 }
 
+function getNotificationLabel(scope, dateKey) {
+  if (scope === 'monthly') {
+    const { month } = parseMonthKey(dateKey);
+    return MONTH_FULL[month];
+  }
+  return formatShortDate(parseDateKey(dateKey));
+}
+
 /* ==========================================================================
    Haftalık Görünüm Render
    ========================================================================== */
@@ -858,7 +866,7 @@ async function saveTaskFromModal() {
       task: targetTask,
       scope,
       dateKey,
-      label: getLabelForContext(scope, dateKey)
+      label: getNotificationLabel(scope, dateKey)
     });
     if (!res.ok) {
       const currentList = [...getTasksList(scope, dateKey)];
@@ -946,7 +954,10 @@ async function refreshAllPinnedNotifications() {
 
   let count = 0;
   for (const entry of pinned) {
-    const res = await notifier.pinTask(entry);
+    const res = await notifier.pinTask({
+      ...entry,
+      label: getNotificationLabel(entry.scope, entry.dateKey)
+    });
     if (!res.ok) {
       showToast(res.reason, 3600);
       return;

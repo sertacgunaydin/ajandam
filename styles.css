@@ -128,6 +128,26 @@ button {
   gap: 6px;
 }
 
+.header-center {
+  position: absolute;
+  left: 50%;
+  top: calc(env(safe-area-inset-top, 0px) + var(--header-height) / 2);
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.header-logo {
+  height: 29px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  opacity: 0.95;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
 .icon-btn {
   position: relative;
   display: inline-flex;
