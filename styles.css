@@ -491,6 +491,10 @@ button {
   border-color: #3d4147;
 }
 
+.day-card.is-today .day-name {
+  color: #e53935;
+}
+
 .day-card.highlight-flash {
   animation: cardFlash 1.2s ease;
 }
