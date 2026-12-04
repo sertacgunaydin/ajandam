@@ -274,6 +274,26 @@ button {
   background-color: var(--accent-danger);
 }
 
+/* Haftalık İlerleme Çubuğu (Ultra İnce 2px Kırmızı Çizgi) */
+.week-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.week-progress-fill {
+  height: 100%;
+  width: 0%;
+  background-color: #e53935;
+  box-shadow: 0 0 6px rgba(229, 57, 53, 0.55);
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* ==========================================================================
    Pull-to-Refresh (Aşağı Çekerek Yenile / Senkronize Et)
    ========================================================================== */

@@ -101,6 +101,8 @@ const el = {
   btnMonthlyPlan: document.getElementById('btn-monthly-plan'),
   btnMenu: document.getElementById('btn-menu'),
   syncDot: document.getElementById('sync-dot'),
+  weekProgressTrack: document.getElementById('week-progress-track'),
+  weekProgressFill: document.getElementById('week-progress-fill'),
 
   ptrIndicator: document.getElementById('ptr-indicator'),
   ptrText: document.getElementById('ptr-text'),
@@ -758,12 +760,20 @@ function renderWeek(animationClass = '') {
     el.weekGrid.classList.add(animationClass);
   }
 
+  let weekTotalTasks = 0;
+  let weekCompletedTasks = 0;
+
   for (let i = 0; i < 7; i++) {
     const date = addDays(activeWeekMonday, i);
     const dateKey = formatDateKey(date);
     const isToday = dateKey === todayKey;
     const isSunday = i === 6;
     const tasks = getTasksList('weekly', dateKey);
+
+    weekTotalTasks += tasks.length;
+    for (const t of tasks) {
+      if (t.completed) weekCompletedTasks++;
+    }
 
     const card = document.createElement('article');
     card.className = `day-card${isSunday ? ' day-sunday' : ''}${isToday ? ' is-today' : ''}`;
@@ -819,6 +829,14 @@ function renderWeek(animationClass = '') {
     card.appendChild(header);
     card.appendChild(body);
     el.weekGrid.appendChild(card);
+  }
+
+  // Üst menü altındaki 2px kırmızı haftalık ilerleme çizgisini güncelle
+  const pct = weekTotalTasks > 0 ? Math.round((weekCompletedTasks / weekTotalTasks) * 100) : 0;
+  if (el.weekProgressFill && el.weekProgressTrack) {
+    el.weekProgressFill.style.width = `${pct}%`;
+    el.weekProgressTrack.setAttribute('aria-valuenow', String(pct));
+    el.weekProgressTrack.title = `Haftalık ilerleme: ${weekCompletedTasks}/${weekTotalTasks} (%${pct})`;
   }
 }
 
