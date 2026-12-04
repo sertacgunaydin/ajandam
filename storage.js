@@ -27,10 +27,28 @@ function createEmptyState() {
     updatedAt: 0,
     categories: cloneDefaultCategories(),
     countdowns: [],    // [ { id, title, dateKey } ]
+    notes: [],         // [ { id, title, content, bgColor, locked, passHash, passSalt, createdAt, updatedAt } ]
     weeklyTasks: {},   // { "YYYY-MM-DD": [ { id, text, completed, pinned, categoryId, recurrence, recurrenceGroupId, gcalEventId, createdAt, updatedAt } ] }
     monthlyTasks: {},  // { "YYYY-MM": [ { id, text, completed, pinned, categoryId, createdAt, updatedAt } ] }
     monthlyNotes: {}   // { "YYYY-MM": "not metni" }
   };
+}
+
+function normalizeNotes(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((n) => n && typeof n === 'object')
+    .map((n) => ({
+      id: String(n.id || `note_${Math.random().toString(36).slice(2, 8)}`),
+      title: typeof n.title === 'string' ? n.title : '',
+      content: typeof n.content === 'string' ? n.content : '',
+      bgColor: /^#[0-9a-fA-F]{6}$/.test(n.bgColor || '') ? n.bgColor : '#26282e',
+      locked: Boolean(n.locked && n.passHash),
+      passHash: typeof n.passHash === 'string' ? n.passHash : null,
+      passSalt: typeof n.passSalt === 'string' ? n.passSalt : null,
+      createdAt: typeof n.createdAt === 'number' ? n.createdAt : Date.now(),
+      updatedAt: typeof n.updatedAt === 'number' ? n.updatedAt : Date.now()
+    }));
 }
 
 function normalizeCountdowns(raw) {
@@ -63,6 +81,7 @@ function normalizeState(raw) {
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
     categories: normalizeCategories(raw.categories),
     countdowns: normalizeCountdowns(raw.countdowns),
+    notes: normalizeNotes(raw.notes),
     weeklyTasks: raw.weeklyTasks && typeof raw.weeklyTasks === 'object' ? raw.weeklyTasks : {},
     monthlyTasks: raw.monthlyTasks && typeof raw.monthlyTasks === 'object' ? raw.monthlyTasks : {},
     monthlyNotes: raw.monthlyNotes && typeof raw.monthlyNotes === 'object' ? raw.monthlyNotes : {}

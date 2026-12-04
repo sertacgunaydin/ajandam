@@ -1,6 +1,13 @@
 import { AgendaStorage } from './storage.js';
 import { PinNotificationManager } from './notifications.js';
 import { GoogleCalendarSync } from './google-calendar.js';
+import {
+  NOTE_COLOR_PRESETS,
+  deriveNoteTheme,
+  generateSalt,
+  hashNotePassword,
+  sortNotesList
+} from './notes.js';
 
 const DAY_NAMES = [
   'Pazartesi',
@@ -99,6 +106,7 @@ const el = {
   btnNextWeek: document.getElementById('btn-next-week'),
   btnTodayPill: document.getElementById('btn-today-pill'),
   btnLogoFocusToday: document.getElementById('btn-logo-focus-today'),
+  btnNotes: document.getElementById('btn-notes'),
   btnMonthlyPlan: document.getElementById('btn-monthly-plan'),
   btnMenu: document.getElementById('btn-menu'),
   syncDot: document.getElementById('sync-dot'),
@@ -130,6 +138,40 @@ const el = {
   monthlyReportCategories: document.getElementById('monthly-report-categories'),
   monthlyNotesInput: document.getElementById('monthly-notes-input'),
   monthlyNoteStatus: document.getElementById('monthly-note-status'),
+
+  // Not Defteri Drawer & Modalları
+  notesView: document.getElementById('notes-view'),
+  btnCloseNotes: document.getElementById('btn-close-notes'),
+  btnNewNote: document.getElementById('btn-new-note'),
+  notesSortSelect: document.getElementById('notes-sort-select'),
+  notesSearchInput: document.getElementById('notes-search-input'),
+  notesGrid: document.getElementById('notes-grid'),
+
+  noteModal: document.getElementById('note-modal'),
+  noteModalCard: document.getElementById('note-modal-card'),
+  noteModalTitle: document.getElementById('note-modal-title'),
+  btnCloseNoteModal: document.getElementById('btn-close-note-modal'),
+  noteForm: document.getElementById('note-form'),
+  noteTitleInput: document.getElementById('note-title-input'),
+  noteContentInput: document.getElementById('note-content-input'),
+  noteColorSwatches: document.getElementById('note-color-swatches'),
+  noteCustomColor: document.getElementById('note-custom-color'),
+  btnNoteLockToggle: document.getElementById('btn-note-lock-toggle'),
+  noteLockBtnLabel: document.getElementById('note-lock-btn-label'),
+  btnNoteCopy: document.getElementById('btn-note-copy'),
+  notePasswordPanel: document.getElementById('note-password-panel'),
+  notePasswordInput: document.getElementById('note-password-input'),
+  notePasswordHint: document.getElementById('note-password-hint'),
+  btnDeleteNote: document.getElementById('btn-delete-note'),
+  btnCancelNote: document.getElementById('btn-cancel-note'),
+
+  noteUnlockModal: document.getElementById('note-unlock-modal'),
+  unlockNoteTitle: document.getElementById('unlock-note-title'),
+  btnCloseUnlock: document.getElementById('btn-close-unlock'),
+  noteUnlockForm: document.getElementById('note-unlock-form'),
+  unlockPasswordInput: document.getElementById('unlock-password-input'),
+  unlockErrorMsg: document.getElementById('unlock-error-msg'),
+  btnCancelUnlock: document.getElementById('btn-cancel-unlock'),
 
   // Arama
   searchOverlay: document.getElementById('search-overlay'),
@@ -220,6 +262,9 @@ let calendarCursor = { year: today.getFullYear(), month: today.getMonth() };
 let monthlyCursor = { year: today.getFullYear(), month: today.getMonth() };
 
 let editingContext = null; // { scope, dateKey, targetDateKey, taskId, isPinned, selectedCategoryId }
+let editingNoteContext = null; // { noteId, bgColor, wantLocked, existingPassHash, existingPassSalt }
+let unlockingNoteId = null;
+let notesSortMode = localStorage.getItem('ajandam_notes_sort_v1') || 'color';
 let calendarMode = 'navigate'; // 'navigate' | 'pick-task-date'
 let calendarSelectedKey = null;
 let isDraggingTask = false;
@@ -350,7 +395,9 @@ async function syncWeeklyTaskToGcal(dateKey, taskId) {
   const idx = list.findIndex((t) => t.id === taskId);
   if (idx === -1) return;
 
-  const res = await gcal.upsertWeeklyTaskEvent(list[idx], dateKey);
+  const res = await gcal.upsertWeeklyTaskEvent(list[idx], dateKey, {
+    category: getCategoryById(list[idx].categoryId)
+  });
   if (res.ok && res.eventId) {
     const freshList = [...getTasksList('weekly', dateKey)];
     const freshIdx = freshList.findIndex((t) => t.id === taskId);
@@ -451,8 +498,42 @@ async function performTwoWayGcalSync({ allowInteractiveConnect = true, quietIfNo
 
     const tasksToPush = [];
 
+    const resolveRemoteCategoryId = (ev) => {
+      if (!ev.categoryId && !ev.categoryName) return null;
+      const cats = getCategories();
+      if (ev.categoryId) {
+        const byId = cats.find((c) => c.id === ev.categoryId);
+        if (byId) {
+          if (ev.categoryColor && byId.color !== ev.categoryColor) {
+            byId.color = ev.categoryColor;
+            dirty = true;
+          }
+          if (ev.categoryName && byId.name !== ev.categoryName) {
+            byId.name = ev.categoryName;
+            dirty = true;
+          }
+          return byId.id;
+        }
+      }
+      if (ev.categoryName) {
+        const norm = ev.categoryName.trim().toLocaleLowerCase('tr-TR');
+        const byName = cats.find((c) => c.name.trim().toLocaleLowerCase('tr-TR') === norm);
+        if (byName) return byName.id;
+      }
+      // Kategori bu cihazda henüz yoksa otomatik oluştur
+      const newCat = {
+        id: ev.categoryId || generateId('cat'),
+        name: (ev.categoryName || 'Kategori').trim().slice(0, 28),
+        color: /^#[0-9a-fA-F]{6}$/.test(ev.categoryColor || '') ? ev.categoryColor : '#7cb342'
+      };
+      cats.push(newCat);
+      dirty = true;
+      return newCat.id;
+    };
+
     // A) Uzak Google Takvim etkinliklerini içeri çek / birleştir
     for (const ev of events) {
+      const remoteCatId = resolveRemoteCategoryId(ev);
       const match = findLocalMatch(ev);
       if (!match) {
         if (!Array.isArray(weekly[ev.dateKey])) weekly[ev.dateKey] = [];
@@ -460,6 +541,7 @@ async function performTwoWayGcalSync({ allowInteractiveConnect = true, quietIfNo
           id: ev.taskId || generateId('w'),
           text: ev.text,
           completed: ev.completed,
+          categoryId: remoteCatId,
           pinned: false,
           gcalEventId: ev.eventId,
           createdAt: ev.updatedAt,
@@ -486,13 +568,26 @@ async function performTwoWayGcalSync({ allowInteractiveConnect = true, quietIfNo
         dirty = true;
       }
 
+      const localCatId = localTask.categoryId || null;
+      const remoteHasCatMeta = Boolean(ev.categoryId || ev.categoryName);
+      const catDiffers = remoteHasCatMeta ? localCatId !== remoteCatId : Boolean(localCatId);
+
       const contentDiffers =
-        localTask.text !== ev.text || Boolean(localTask.completed) !== Boolean(ev.completed);
+        localTask.text !== ev.text ||
+        Boolean(localTask.completed) !== Boolean(ev.completed) ||
+        catDiffers;
+
       if (contentDiffers) {
         const localTime = localTask.updatedAt || 0;
-        if (ev.updatedAt >= localTime) {
+        // Uzak etkinlikte henüz kategori verisi yoksa (eski kayıt), yerel kategoriyi kaybetmeden yukarı gönder
+        if (!remoteHasCatMeta && localCatId && localTask.text === ev.text && Boolean(localTask.completed) === Boolean(ev.completed)) {
+          tasksToPush.push({ dateKey: ev.dateKey, task: localTask });
+        } else if (ev.updatedAt >= localTime) {
           localTask.text = ev.text;
           localTask.completed = ev.completed;
+          if (remoteHasCatMeta) {
+            localTask.categoryId = remoteCatId;
+          }
           localTask.updatedAt = ev.updatedAt;
           if (localTask.completed && localTask.pinned) {
             localTask.pinned = false;
@@ -527,7 +622,10 @@ async function performTwoWayGcalSync({ allowInteractiveConnect = true, quietIfNo
 
     // C) Yerelde yeni veya daha güncel olan görevleri Google Takvim'e gönder
     for (const item of tasksToPush) {
-      const upRes = await gcal.upsertWeeklyTaskEvent(item.task, item.dateKey, { force: true });
+      const upRes = await gcal.upsertWeeklyTaskEvent(item.task, item.dateKey, {
+        force: true,
+        category: getCategoryById(item.task.categoryId)
+      });
       if (upRes.ok && upRes.eventId) {
         item.task.gcalEventId = upRes.eventId;
         if (upRes.remoteUpdatedAt) item.task.updatedAt = upRes.remoteUpdatedAt;
@@ -2116,6 +2214,9 @@ function toggleFocusToday() {
   if (!el.monthlyView.classList.contains('hidden')) {
     closeMonthlyPlan();
   }
+  if (!el.notesView.classList.contains('hidden')) {
+    closeNotesView();
+  }
   if (focusedDayKey === todayKey) {
     focusedDayKey = null;
     renderWeek();
@@ -2554,6 +2655,306 @@ function setupTaskDragAndDrop() {
 }
 
 /* ==========================================================================
+   Not Defteri (ColorNote Tarzı Grid + Otomatik Çerçeve Rengi + Şifre Kilit)
+   ========================================================================== */
+
+function getNotes() {
+  const state = storage.getState();
+  if (!Array.isArray(state.notes)) state.notes = [];
+  return state.notes;
+}
+
+function applyNoteThemeToElement(node, bgHex) {
+  const theme = deriveNoteTheme(bgHex);
+  node.style.setProperty('--note-bg', theme.bg);
+  node.style.setProperty('--note-border', theme.border);
+  node.style.setProperty('--note-accent', theme.accent);
+  node.style.setProperty('--note-text', theme.text);
+  node.style.setProperty('--note-text-muted', theme.textMuted);
+  return theme;
+}
+
+function openNotesView() {
+  closeMonthlyPlan();
+  el.notesSortSelect.value = notesSortMode;
+  el.notesSearchInput.value = '';
+  renderNotesGrid();
+  el.notesView.classList.remove('hidden');
+  el.notesView.setAttribute('aria-hidden', 'false');
+}
+
+function closeNotesView() {
+  el.notesView.classList.add('hidden');
+  el.notesView.setAttribute('aria-hidden', 'true');
+}
+
+function renderNotesGrid() {
+  const query = (el.notesSearchInput?.value || '').trim().toLocaleLowerCase('tr-TR');
+  let list = sortNotesList(getNotes(), notesSortMode);
+
+  if (query) {
+    list = list.filter((n) => {
+      const titleMatch = (n.title || '').toLocaleLowerCase('tr-TR').includes(query);
+      const bodyMatch = !n.locked && (n.content || '').toLocaleLowerCase('tr-TR').includes(query);
+      return titleMatch || bodyMatch;
+    });
+  }
+
+  el.notesGrid.innerHTML = '';
+  if (list.length === 0) {
+    el.notesGrid.innerHTML = `
+      <div class="notes-empty-state">
+        ${query ? 'Eşleşen not bulunamadı.' : 'Henüz not yok. Sağ üstteki "+ Yeni Not" ile başlayabilirsin.'}
+      </div>
+    `;
+    return;
+  }
+
+  for (const note of list) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'note-card';
+    applyNoteThemeToElement(card, note.bgColor);
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'note-card-title';
+    titleEl.textContent = note.title || (note.locked ? 'Kilitli Not' : 'Başlıksız Not');
+    card.appendChild(titleEl);
+
+    if (note.locked) {
+      const lockWrap = document.createElement('div');
+      lockWrap.className = 'note-card-locked-body';
+      lockWrap.setAttribute('aria-label', 'Şifreli not');
+      lockWrap.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-7-3a2 2 0 1 1 4 0v3h-4V7zm2 10.5a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5z"/>
+        </svg>
+      `;
+      card.appendChild(lockWrap);
+    } else if (note.content) {
+      const prevEl = document.createElement('div');
+      prevEl.className = 'note-card-preview';
+      prevEl.textContent = note.content;
+      card.appendChild(prevEl);
+    }
+
+    card.addEventListener('click', () => {
+      if (note.locked) {
+        openNoteUnlockModal(note);
+      } else {
+        openNoteModal(note);
+      }
+    });
+
+    el.notesGrid.appendChild(card);
+  }
+}
+
+function renderNoteColorSwatches() {
+  if (!editingNoteContext) return;
+  const current = (editingNoteContext.bgColor || '#24262b').toLowerCase();
+  el.noteColorSwatches.innerHTML = '';
+
+  for (const preset of NOTE_COLOR_PRESETS) {
+    const theme = deriveNoteTheme(preset.bg);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `note-swatch${current === preset.bg.toLowerCase() ? ' active' : ''}`;
+    btn.style.setProperty('--swatch-bg', theme.bg);
+    btn.style.setProperty('--swatch-accent', theme.accent);
+    btn.title = preset.name;
+    btn.setAttribute('aria-label', `${preset.name} rengi`);
+    btn.addEventListener('click', () => {
+      if (!editingNoteContext) return;
+      editingNoteContext.bgColor = preset.bg;
+      el.noteCustomColor.value = preset.bg;
+      applyNoteThemeToElement(el.noteModalCard, preset.bg);
+      renderNoteColorSwatches();
+    });
+    el.noteColorSwatches.appendChild(btn);
+  }
+}
+
+function updateNoteLockUI() {
+  if (!editingNoteContext) return;
+  const locked = Boolean(editingNoteContext.wantLocked);
+  el.btnNoteLockToggle.classList.toggle('active', locked);
+  el.btnNoteLockToggle.setAttribute('aria-pressed', String(locked));
+  el.noteLockBtnLabel.textContent = locked ? 'Kilitli (Şifreyi Kaldır)' : 'Şifre Koy';
+
+  const hasExistingHash = Boolean(editingNoteContext.existingPassHash);
+  el.notePasswordPanel.classList.toggle('hidden', !locked);
+  if (locked) {
+    el.notePasswordInput.placeholder = hasExistingHash
+      ? 'Mevcut şifre korunsun (değiştirmek için yaz)...'
+      : 'Yeni şifre belirle...';
+    el.notePasswordHint.textContent = hasExistingHash
+      ? 'Boş bırakırsan eski şifre korunur; yeni şifre yazarsan güncellenir.'
+      : 'Kilitli notun içeriği ana ekranda gizlenir, yalnızca bu şifreyle açılır.';
+  }
+}
+
+function openNoteModal(note = null) {
+  editingNoteContext = {
+    noteId: note ? note.id : null,
+    bgColor: note?.bgColor || NOTE_COLOR_PRESETS[0].bg,
+    wantLocked: Boolean(note?.locked),
+    existingPassHash: note?.passHash || null,
+    existingPassSalt: note?.passSalt || null
+  };
+
+  el.noteModalTitle.textContent = note ? 'Notu Düzenle' : 'Yeni Not';
+  el.noteTitleInput.value = note?.title || '';
+  el.noteContentInput.value = note?.content || '';
+  el.notePasswordInput.value = '';
+  el.noteCustomColor.value = editingNoteContext.bgColor;
+  el.btnDeleteNote.classList.toggle('hidden', !note);
+  el.btnNoteCopy.classList.toggle('hidden', !note);
+
+  applyNoteThemeToElement(el.noteModalCard, editingNoteContext.bgColor);
+  renderNoteColorSwatches();
+  updateNoteLockUI();
+
+  el.noteModal.classList.remove('hidden');
+  el.noteModal.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    if (note) el.noteContentInput.focus();
+    else el.noteTitleInput.focus();
+  });
+}
+
+function closeNoteModal() {
+  el.noteModal.classList.add('hidden');
+  el.noteModal.setAttribute('aria-hidden', 'true');
+  editingNoteContext = null;
+}
+
+async function saveNoteFromModal() {
+  if (!editingNoteContext) return;
+  const title = el.noteTitleInput.value.trim();
+  const content = el.noteContentInput.value.trim();
+  if (!title && !content) {
+    showToast('Boş not kaydedilemez');
+    el.noteTitleInput.focus();
+    return;
+  }
+
+  const { noteId, bgColor, wantLocked, existingPassHash, existingPassSalt } = editingNoteContext;
+  let passHash = null;
+  let passSalt = null;
+
+  if (wantLocked) {
+    const typedPass = el.notePasswordInput.value;
+    if (typedPass) {
+      passSalt = generateSalt();
+      passHash = await hashNotePassword(typedPass, passSalt);
+    } else if (existingPassHash && existingPassSalt) {
+      passHash = existingPassHash;
+      passSalt = existingPassSalt;
+    } else {
+      showToast('Notu kilitlemek için bir şifre yazmalısın', 3000);
+      el.notePasswordInput.focus();
+      return;
+    }
+  }
+
+  const now = Date.now();
+  const notes = getNotes();
+
+  if (noteId) {
+    const idx = notes.findIndex((n) => n.id === noteId);
+    if (idx !== -1) {
+      notes[idx] = {
+        ...notes[idx],
+        title: title || content.split('\n')[0].slice(0, 40),
+        content,
+        bgColor,
+        locked: Boolean(wantLocked && passHash),
+        passHash,
+        passSalt,
+        updatedAt: now
+      };
+    }
+  } else {
+    notes.unshift({
+      id: generateId('note'),
+      title: title || content.split('\n')[0].slice(0, 40),
+      content,
+      bgColor,
+      locked: Boolean(wantLocked && passHash),
+      passHash,
+      passSalt,
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  storage.commit();
+  closeNoteModal();
+  renderNotesGrid();
+  showToast(noteId ? 'Not güncellendi' : 'Not kaydedildi');
+}
+
+function deleteEditingNote() {
+  if (!editingNoteContext || !editingNoteContext.noteId) return;
+  const notes = getNotes();
+  const idx = notes.findIndex((n) => n.id === editingNoteContext.noteId);
+  if (idx === -1) return;
+
+  const removed = { ...notes[idx] };
+  notes.splice(idx, 1);
+  storage.commit();
+  closeNoteModal();
+  renderNotesGrid();
+
+  showToast('Not silindi', 5000, {
+    actionLabel: 'Geri Al',
+    onAction: () => {
+      const current = getNotes();
+      current.splice(Math.min(idx, current.length), 0, removed);
+      storage.commit();
+      renderNotesGrid();
+      showToast('Not geri alındı');
+    }
+  });
+}
+
+function openNoteUnlockModal(note) {
+  unlockingNoteId = note.id;
+  el.unlockNoteTitle.textContent = note.title || 'Kilitli Not';
+  el.unlockPasswordInput.value = '';
+  el.unlockErrorMsg.classList.add('hidden');
+  el.noteUnlockModal.classList.remove('hidden');
+  el.noteUnlockModal.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => el.unlockPasswordInput.focus());
+}
+
+function closeNoteUnlockModal() {
+  el.noteUnlockModal.classList.add('hidden');
+  el.noteUnlockModal.setAttribute('aria-hidden', 'true');
+  unlockingNoteId = null;
+}
+
+async function verifyAndUnlockNote() {
+  if (!unlockingNoteId) return;
+  const note = getNotes().find((n) => n.id === unlockingNoteId);
+  if (!note) {
+    closeNoteUnlockModal();
+    return;
+  }
+
+  const entered = el.unlockPasswordInput.value;
+  const hashed = await hashNotePassword(entered, note.passSalt || '');
+  if (hashed === note.passHash) {
+    closeNoteUnlockModal();
+    openNoteModal(note);
+  } else {
+    el.unlockErrorMsg.classList.remove('hidden');
+    el.unlockPasswordInput.select();
+  }
+}
+
+/* ==========================================================================
    Tüm Arayüzü Güncelle
    ========================================================================== */
 
@@ -2561,6 +2962,9 @@ function renderAll() {
   renderWeek();
   if (!el.monthlyView.classList.contains('hidden')) {
     renderMonthlyPlan();
+  }
+  if (!el.notesView.classList.contains('hidden')) {
+    renderNotesGrid();
   }
   if (!el.calendarModal.classList.contains('hidden')) {
     renderCalendarModal();
@@ -2614,6 +3018,7 @@ function bindEvents() {
   el.btnNextWeek.addEventListener('click', () => changeWeek(1));
   el.btnTodayPill.addEventListener('click', goToToday);
   el.btnLogoFocusToday.addEventListener('click', toggleFocusToday);
+  el.btnNotes.addEventListener('click', openNotesView);
   el.btnMonthlyPlan.addEventListener('click', openMonthlyPlan);
   el.btnMenu.addEventListener('click', openSettingsModal);
 
@@ -2689,6 +3094,62 @@ function bindEvents() {
     noteSaveTimer = setTimeout(() => {
       el.monthlyNoteStatus.textContent = 'Kaydedildi';
     }, 450);
+  });
+
+  // Not Defteri Kontrolleri
+  el.btnCloseNotes.addEventListener('click', closeNotesView);
+  el.btnNewNote.addEventListener('click', () => openNoteModal(null));
+  el.notesSortSelect.addEventListener('change', (e) => {
+    notesSortMode = e.target.value;
+    localStorage.setItem('ajandam_notes_sort_v1', notesSortMode);
+    renderNotesGrid();
+  });
+  el.notesSearchInput.addEventListener('input', renderNotesGrid);
+
+  el.btnCloseNoteModal.addEventListener('click', closeNoteModal);
+  el.btnCancelNote.addEventListener('click', closeNoteModal);
+  el.noteModal.addEventListener('click', (e) => {
+    if (e.target === el.noteModal) closeNoteModal();
+  });
+  el.noteCustomColor.addEventListener('input', (e) => {
+    if (!editingNoteContext) return;
+    editingNoteContext.bgColor = e.target.value;
+    applyNoteThemeToElement(el.noteModalCard, editingNoteContext.bgColor);
+    renderNoteColorSwatches();
+  });
+  el.btnNoteLockToggle.addEventListener('click', () => {
+    if (!editingNoteContext) return;
+    editingNoteContext.wantLocked = !editingNoteContext.wantLocked;
+    updateNoteLockUI();
+    if (editingNoteContext.wantLocked && !editingNoteContext.existingPassHash) {
+      el.notePasswordInput.focus();
+    }
+  });
+  el.btnNoteCopy.addEventListener('click', async () => {
+    const t = el.noteTitleInput.value.trim();
+    const c = el.noteContentInput.value.trim();
+    const full = t && c ? `${t}\n\n${c}` : (t || c);
+    try {
+      await navigator.clipboard.writeText(full);
+      showToast('Not panoya kopyalandı (Keep veya WhatsApp için hazır)');
+    } catch {
+      showToast('Kopyalanamadı');
+    }
+  });
+  el.btnDeleteNote.addEventListener('click', deleteEditingNote);
+  el.noteForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveNoteFromModal();
+  });
+
+  el.btnCloseUnlock.addEventListener('click', closeNoteUnlockModal);
+  el.btnCancelUnlock.addEventListener('click', closeNoteUnlockModal);
+  el.noteUnlockModal.addEventListener('click', (e) => {
+    if (e.target === el.noteUnlockModal) closeNoteUnlockModal();
+  });
+  el.noteUnlockForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    verifyAndUnlockNote();
   });
 
   // Arama
@@ -2883,10 +3344,13 @@ function bindEvents() {
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
 
     if (e.key === 'Escape') {
-      if (!el.calendarModal.classList.contains('hidden')) closeCalendarModal();
+      if (!el.noteUnlockModal.classList.contains('hidden')) closeNoteUnlockModal();
+      else if (!el.noteModal.classList.contains('hidden')) closeNoteModal();
+      else if (!el.calendarModal.classList.contains('hidden')) closeCalendarModal();
       else if (!el.taskModal.classList.contains('hidden')) closeTaskModal();
       else if (!el.searchOverlay.classList.contains('hidden')) closeSearchOverlay();
       else if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
+      else if (!el.notesView.classList.contains('hidden')) closeNotesView();
       else if (!el.monthlyView.classList.contains('hidden')) closeMonthlyPlan();
       else if (focusedDayKey) {
         focusedDayKey = null;
@@ -2896,10 +3360,13 @@ function bindEvents() {
     }
 
     const anyModalOpen =
+      !el.noteUnlockModal.classList.contains('hidden') ||
+      !el.noteModal.classList.contains('hidden') ||
       !el.taskModal.classList.contains('hidden') ||
       !el.searchOverlay.classList.contains('hidden') ||
       !el.calendarModal.classList.contains('hidden') ||
       !el.settingsModal.classList.contains('hidden') ||
+      !el.notesView.classList.contains('hidden') ||
       !el.monthlyView.classList.contains('hidden');
 
     if (isTyping || anyModalOpen) return;

@@ -316,7 +316,7 @@ export class GoogleCalendarSync {
     this.emitStatus();
   }
 
-  buildEventPayload(task, dateKey) {
+  buildEventPayload(task, dateKey, category = null) {
     const prefix = task.completed ? '✓ ' : '';
     return {
       summary: `${prefix}${task.text}`,
@@ -328,7 +328,10 @@ export class GoogleCalendarSync {
       extendedProperties: {
         private: {
           ajandam: '1',
-          ajandamTaskId: String(task.id || '')
+          ajandamTaskId: String(task.id || ''),
+          ajandamCategoryId: category ? String(category.id || '') : '',
+          ajandamCategoryName: category ? String(category.name || '') : '',
+          ajandamCategoryColor: category ? String(category.color || '') : ''
         }
       }
     };
@@ -374,13 +377,13 @@ export class GoogleCalendarSync {
     }
   }
 
-  async upsertWeeklyTaskEvent(task, dateKey, { force = false } = {}) {
+  async upsertWeeklyTaskEvent(task, dateKey, { force = false, category = null } = {}) {
     if ((!force && !this.autoSync) || !this.isConnected()) {
       return { ok: false, skipped: true };
     }
 
     const calId = encodeURIComponent(GOOGLE_CALENDAR_CONFIG.calendarId);
-    const payload = this.buildEventPayload(task, dateKey);
+    const payload = this.buildEventPayload(task, dateKey, category);
 
     if (task.gcalEventId) {
       const eventId = encodeURIComponent(task.gcalEventId);
@@ -475,9 +478,13 @@ export class GoogleCalendarSync {
         const { completed, text } = parseCompletedFromSummary(ev.summary);
         if (!text) continue;
 
+        const priv = ev.extendedProperties?.private || {};
         matched.push({
           eventId: ev.id,
-          taskId: ev.extendedProperties?.private?.ajandamTaskId || null,
+          taskId: priv.ajandamTaskId || null,
+          categoryId: priv.ajandamCategoryId || null,
+          categoryName: priv.ajandamCategoryName || null,
+          categoryColor: priv.ajandamCategoryColor || null,
           dateKey: ev.start.date,
           text,
           completed,
