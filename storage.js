@@ -274,7 +274,8 @@ export class AgendaStorage {
 
     this.setStatus('syncing', 'Eşitleniyor...', 'Değişiklikler buluta gönderiliyor...');
     try {
-      await setDoc(docRef, this.state);
+      const cleanPayload = JSON.parse(JSON.stringify(this.state));
+      await setDoc(docRef, cleanPayload);
       this.setStatus(
         'synced',
         'Senkronize',

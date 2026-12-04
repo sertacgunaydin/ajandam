@@ -71,16 +71,17 @@
       </button>
 
       <div class="header-right">
-        <button id="btn-notes" class="icon-btn notes-header-btn" type="button" aria-label="Not Defteri" title="Not Defteri">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button id="btn-notes" class="header-pill-btn notes-pill-btn" type="button" aria-label="Notlar" title="Not Defteri">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
             <line x1="8" y1="13" x2="16" y2="13"></line>
             <line x1="8" y1="17" x2="13" y2="17"></line>
           </svg>
+          <span>Notlar</span>
         </button>
 
-        <button id="btn-monthly-plan" class="monthly-plan-btn" type="button">Aylık Plan</button>
+        <button id="btn-monthly-plan" class="header-pill-btn plan-pill-btn" type="button" title="Aylık Plan">Plan</button>
 
         <button id="btn-menu" class="icon-btn menu-btn" type="button" aria-label="Menü ve ayarlar" title="Ayarlar ve Senkronizasyon">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -116,8 +117,8 @@
   </div>
 
   <!-- Aylık Planlar Bağımsız Sayfası -->
-  <section id="monthly-view" class="full-page-drawer hidden" aria-hidden="true" aria-label="Aylık Plan">
-    <header class="drawer-header">
+  <section id="monthly-view" class="full-page-drawer monthly-theme-green hidden" aria-hidden="true" aria-label="Aylık Plan">
+    <header class="drawer-header monthly-drawer-header">
       <div class="drawer-header-left">
         <button id="btn-close-monthly" class="icon-btn" type="button" aria-label="Haftalık görünüme dön">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -125,7 +126,7 @@
             <polyline points="12 19 5 12 12 5"></polyline>
           </svg>
         </button>
-        <h1 class="drawer-title">Aylık Plan</h1>
+        <h1 class="drawer-title monthly-title-green">Aylık Plan</h1>
       </div>
 
       <div class="month-switcher">
@@ -208,9 +209,9 @@
     </div>
   </section>
 
-  <!-- Not Defteri Bağımsız Sayfası (ColorNote Tarzı Karanlık Grid) -->
-  <section id="notes-view" class="full-page-drawer hidden" aria-hidden="true" aria-label="Not Defteri">
-    <header class="drawer-header">
+  <!-- Not Defteri Bağımsız Sayfası (ColorNote Tarzı Karanlık Grid — Sarı Tema) -->
+  <section id="notes-view" class="full-page-drawer notes-theme-yellow hidden" aria-hidden="true" aria-label="Not Defteri">
+    <header class="drawer-header notes-drawer-header">
       <div class="drawer-header-left">
         <button id="btn-close-notes" class="icon-btn" type="button" aria-label="Haftalık görünüme dön">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -218,20 +219,11 @@
             <polyline points="12 19 5 12 12 5"></polyline>
           </svg>
         </button>
-        <h1 class="drawer-title">Not Defteri</h1>
+        <h1 class="drawer-title notes-title-yellow">Not Defteri</h1>
       </div>
 
       <div class="notes-header-actions">
-        <a
-          class="subtle-action-btn keep-link-btn"
-          href="https://keep.google.com/u/0/#label/Ajanda-bjk"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Google Keep (Ajanda-bjk etiketi)"
-        >
-          Keep
-        </a>
-        <button id="btn-new-note" class="btn btn-primary btn-sm" type="button">+ Yeni Not</button>
+        <button id="btn-new-note" class="btn btn-yellow btn-sm" type="button">+ Yeni Not</button>
       </div>
     </header>
 
@@ -255,7 +247,7 @@
   <div id="note-modal" class="overlay hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Not düzenle">
     <div id="note-modal-card" class="modal-card note-modal-card">
       <div class="modal-header note-modal-header">
-        <h2 id="note-modal-title" class="modal-title">Yeni Not</h2>
+        <h2 id="note-modal-title" class="modal-title notes-title-yellow">Yeni Not</h2>
         <button id="btn-close-note-modal" class="icon-btn icon-btn-sm" type="button" aria-label="Kapat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -274,33 +266,23 @@
           placeholder="Notunu buraya yaz..."
         ></textarea>
 
-        <!-- Arka Plan Rengi Seçici (Çerçeve ve üst şerit otomatik uyumlu değişir) -->
+        <!-- Tek Satır: Arka Plan Renk Paleti + Özel Renk + Şifrele -->
         <div class="note-color-bar">
           <div id="note-color-swatches" class="note-color-swatches" role="radiogroup" aria-label="Not arka plan rengi">
             <!-- Renk çipleri JS ile doldurulur -->
           </div>
-          <label class="note-custom-color-label" title="Özel arka plan rengi seç">
-            <input id="note-custom-color" class="cat-color-input note-custom-color-input" type="color" value="#24262b" />
-          </label>
-        </div>
-
-        <!-- Şifre / Kilit Satırı -->
-        <div class="note-lock-row">
-          <button id="btn-note-lock-toggle" class="compact-option-btn" type="button" aria-pressed="false">
-            <svg class="compact-option-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-            <span id="note-lock-btn-label">Şifre Koy</span>
-          </button>
-
-          <button id="btn-note-copy" class="compact-option-btn hidden" type="button" title="Metni kopyala (Google Keep için)">
-            <svg class="compact-option-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-            </svg>
-            <span>Kopyala</span>
-          </button>
+          <div class="note-bar-right">
+            <label class="note-custom-color-label" title="Özel arka plan rengi seç">
+              <input id="note-custom-color" class="cat-color-input note-custom-color-input" type="color" value="#24262b" />
+            </label>
+            <button id="btn-note-lock-toggle" class="compact-option-btn note-lock-inline-btn" type="button" aria-pressed="false" title="Notu şifrele / kilidi kaldır">
+              <svg class="compact-option-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              <span id="note-lock-btn-label">Şifrele</span>
+            </button>
+          </div>
         </div>
 
         <div id="note-password-panel" class="repeat-panel hidden">
@@ -319,7 +301,7 @@
           </div>
           <div class="modal-footer-right">
             <button id="btn-cancel-note" class="btn btn-ghost" type="button">İptal</button>
-            <button id="btn-save-note" class="btn btn-primary" type="submit">Kaydet</button>
+            <button id="btn-save-note" class="btn btn-yellow" type="submit">Kaydet</button>
           </div>
         </div>
       </form>

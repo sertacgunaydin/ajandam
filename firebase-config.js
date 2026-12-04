@@ -1,22 +1,15 @@
 /**
- * Firebase Firestore Yapılandırması (Ücretsiz Spark Planı ile çalışır)
- * -------------------------------------------------------------------
- * 1. https://console.firebase.google.com adresinden ücretsiz bir proje oluştur.
- * 2. Firestore Database > Veritabanı Oluştur (Test modu veya kendi kuralınla).
- * 3. Proje Ayarları > Uygulamaların > Web (</>) ekle ve aşağıdaki değerleri kopyala.
- * 4. Aşağıdaki "BURAYA_..." alanlarını kendi Firebase bilgilerinle değiştir.
- *
- * NOT: Bu alanları doldurana kadar uygulama hiçbir hata vermeden tamamen
- * localStorage (yerel depolama) ile sorunsuz çalışmaya devam eder.
+ * Firebase Firestore Yapılandırması (Ücretsiz Spark Planı)
+ * Proje: Ajanda (ajanda-fd6ad)
  */
 
 export const firebaseConfig = {
-  apiKey: "BURAYA_API_KEY",
-  authDomain: "BURAYA_PROJE_ID.firebaseapp.com",
-  projectId: "BURAYA_PROJE_ID",
-  storageBucket: "BURAYA_PROJE_ID.firebasestorage.app",
-  messagingSenderId: "BURAYA_SENDER_ID",
-  appId: "BURAYA_APP_ID"
+  apiKey: "AIzaSyDIi7U22Wls7TsoIbAbzIDUUSwIvI7ogAE",
+  authDomain: "ajanda-fd6ad.firebaseapp.com",
+  projectId: "ajanda-fd6ad",
+  storageBucket: "ajanda-fd6ad.firebasestorage.app",
+  messagingSenderId: "1055655171830",
+  appId: "1:1055655171830:web:5a69faeccd209517b6bed7"
 };
 
 /**
@@ -26,7 +19,7 @@ export const firebaseConfig = {
 export const FIRESTORE_COLLECTION = "ajandam_verileri";
 
 /**
- * Varsayılan senkronizasyon kodu (uygulama içinden değiştirilebilir).
+ * Varsayılan senkronizasyon kodu (hem telefon hem bilgisayarda aynı kod kullanılır).
  */
 export const DEFAULT_SYNC_KEY = "ajandam-ana";
 

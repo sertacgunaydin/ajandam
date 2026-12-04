@@ -158,7 +158,6 @@ const el = {
   noteCustomColor: document.getElementById('note-custom-color'),
   btnNoteLockToggle: document.getElementById('btn-note-lock-toggle'),
   noteLockBtnLabel: document.getElementById('note-lock-btn-label'),
-  btnNoteCopy: document.getElementById('btn-note-copy'),
   notePasswordPanel: document.getElementById('note-password-panel'),
   notePasswordInput: document.getElementById('note-password-input'),
   notePasswordHint: document.getElementById('note-password-hint'),
@@ -2780,7 +2779,7 @@ function updateNoteLockUI() {
   const locked = Boolean(editingNoteContext.wantLocked);
   el.btnNoteLockToggle.classList.toggle('active', locked);
   el.btnNoteLockToggle.setAttribute('aria-pressed', String(locked));
-  el.noteLockBtnLabel.textContent = locked ? 'Kilitli (Şifreyi Kaldır)' : 'Şifre Koy';
+  el.noteLockBtnLabel.textContent = locked ? 'Kilitli' : 'Şifrele';
 
   const hasExistingHash = Boolean(editingNoteContext.existingPassHash);
   el.notePasswordPanel.classList.toggle('hidden', !locked);
@@ -2809,7 +2808,6 @@ function openNoteModal(note = null) {
   el.notePasswordInput.value = '';
   el.noteCustomColor.value = editingNoteContext.bgColor;
   el.btnDeleteNote.classList.toggle('hidden', !note);
-  el.btnNoteCopy.classList.toggle('hidden', !note);
 
   applyNoteThemeToElement(el.noteModalCard, editingNoteContext.bgColor);
   renderNoteColorSwatches();
@@ -2969,6 +2967,9 @@ function renderAll() {
   if (!el.calendarModal.classList.contains('hidden')) {
     renderCalendarModal();
   }
+  if (!el.settingsModal.classList.contains('hidden')) {
+    renderSettingsCategories();
+  }
   renderPinnedSection();
 }
 
@@ -3123,17 +3124,6 @@ function bindEvents() {
     updateNoteLockUI();
     if (editingNoteContext.wantLocked && !editingNoteContext.existingPassHash) {
       el.notePasswordInput.focus();
-    }
-  });
-  el.btnNoteCopy.addEventListener('click', async () => {
-    const t = el.noteTitleInput.value.trim();
-    const c = el.noteContentInput.value.trim();
-    const full = t && c ? `${t}\n\n${c}` : (t || c);
-    try {
-      await navigator.clipboard.writeText(full);
-      showToast('Not panoya kopyalandı (Keep veya WhatsApp için hazır)');
-    } catch {
-      showToast('Kopyalanamadı');
     }
   });
   el.btnDeleteNote.addEventListener('click', deleteEditingNote);

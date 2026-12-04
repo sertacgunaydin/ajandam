@@ -241,25 +241,51 @@ button {
   border-color: var(--text-muted);
 }
 
-/* Sağ Üst: Çerçeveli Aylık Plan ve 3 Nokta */
-.monthly-plan-btn {
-  height: 30px;
-  padding: 0 11px;
-  border: 1px solid #b8bcc2;
+/* Sağ Üst: Çerçeveli Sarı Notlar, Yeşil Plan ve 3 Nokta */
+.header-pill-btn {
+  height: 29px;
+  padding: 0 9px;
   border-radius: 2px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.01em;
-  color: var(--text-primary);
   background-color: transparent;
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.monthly-plan-btn:hover,
-.monthly-plan-btn:active {
-  background-color: rgba(255, 255, 255, 0.09);
-  border-color: #ffffff;
+.notes-pill-btn {
+  border: 1px solid rgba(246, 191, 38, 0.78);
+  color: #f6bf26;
+}
+
+.notes-pill-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.notes-pill-btn:hover,
+.notes-pill-btn:active {
+  background-color: rgba(246, 191, 38, 0.14);
+  border-color: #ffd04d;
+  color: #ffd866;
+}
+
+.plan-pill-btn {
+  border: 1px solid rgba(124, 179, 66, 0.85);
+  color: #9ccc65;
+}
+
+.plan-pill-btn:hover,
+.plan-pill-btn:active {
+  background-color: rgba(124, 179, 66, 0.16);
+  border-color: #9ccc65;
+  color: #c5e1a5;
 }
 
 .menu-btn {
@@ -1064,30 +1090,55 @@ button {
   background-color: rgba(255, 255, 255, 0.12);
 }
 
+/* Aylık Plan Yeşil Tema Vurgusu */
+.monthly-drawer-header {
+  border-bottom-color: rgba(124, 179, 66, 0.35);
+}
+
+.monthly-title-green {
+  color: #9ccc65;
+}
+
+.monthly-theme-green .subtle-action-btn {
+  color: #9ccc65;
+  border-color: rgba(124, 179, 66, 0.45);
+}
+
+.monthly-theme-green .subtle-action-btn:hover {
+  background-color: rgba(124, 179, 66, 0.16);
+}
+
 /* ==========================================================================
-   Not Defteri (ColorNote Tarzı Karanlık 3 Sütunlu Grid + Otomatik Çerçeve)
+   Not Defteri (ColorNote Tarzı Karanlık 3 Sütunlu Grid — Sarı Tema)
    ========================================================================== */
 
-.notes-header-btn svg {
-  width: 20px;
-  height: 20px;
-  color: #dcdde1;
+.notes-drawer-header {
+  border-bottom-color: rgba(246, 191, 38, 0.35);
+}
+
+.notes-title-yellow {
+  color: #f6bf26;
+}
+
+.btn-yellow {
+  background-color: #f6bf26;
+  color: #141414;
+  font-weight: 600;
+}
+
+.btn-yellow:hover {
+  background-color: #ffd04d;
+}
+
+.notes-theme-yellow .notes-sort-select:focus,
+.notes-theme-yellow .notes-mini-search:focus {
+  border-color: #f6bf26;
 }
 
 .notes-header-actions {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.keep-link-btn {
-  text-decoration: none;
-  color: #f6bf26;
-  border-color: rgba(246, 191, 38, 0.35);
-}
-
-.keep-link-btn:hover {
-  background-color: rgba(246, 191, 38, 0.14);
 }
 
 .notes-toolbar {
@@ -1276,23 +1327,32 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  background-color: rgba(0, 0, 0, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 6px;
+  padding: 6px 7px;
+  background-color: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius);
+  flex-wrap: nowrap;
 }
 
 .note-color-swatches {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 1px;
+}
+
+.note-color-swatches::-webkit-scrollbar {
+  display: none;
 }
 
 .note-swatch {
-  width: 24px;
-  height: 24px;
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
   border-radius: 50%;
   background-color: var(--swatch-bg);
   border: 2px solid var(--swatch-accent);
@@ -1304,8 +1364,15 @@ button {
 }
 
 .note-swatch.active {
-  box-shadow: 0 0 0 2px #ffffff;
+  box-shadow: 0 0 0 2px #f6bf26;
   transform: scale(1.1);
+}
+
+.note-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .note-custom-color-label {
@@ -1315,16 +1382,22 @@ button {
 }
 
 .note-custom-color-input {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
 }
 
-.note-lock-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.note-lock-inline-btn {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.note-lock-inline-btn.active {
+  background-color: rgba(246, 191, 38, 0.18);
+  border-color: #f6bf26;
+  color: #ffd866;
 }
 
 .unlock-modal-card {
@@ -2313,13 +2386,10 @@ a.btn {
     gap: 4px;
   }
 
-  .notes-header-btn {
-    width: 32px;
-  }
-
-  .monthly-plan-btn {
-    padding: 0 8px;
-    font-size: 13px;
+  .header-pill-btn {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 12.5px;
   }
 
   .header-logo {
