@@ -10,14 +10,37 @@ const SYNC_KEY_STORAGE = 'ajandam_sync_key_v1';
 
 const FIREBASE_SDK_VERSION = '11.0.1';
 
+export const DEFAULT_CATEGORIES = [
+  { id: 'cat_acil', name: 'Acil', color: '#e53935' },
+  { id: 'cat_siparis', name: 'Sipariş', color: '#fb8c00' },
+  { id: 'cat_fatura', name: 'Fatura', color: '#7cb342' },
+  { id: 'cat_randevu', name: 'Randevu', color: '#29b6f6' }
+];
+
+function cloneDefaultCategories() {
+  return DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+}
+
 function createEmptyState() {
   return {
     version: 1,
     updatedAt: 0,
-    weeklyTasks: {},   // { "YYYY-MM-DD": [ { id, text, completed, pinned, createdAt, updatedAt } ] }
-    monthlyTasks: {},  // { "YYYY-MM": [ { id, text, completed, pinned, createdAt, updatedAt } ] }
+    categories: cloneDefaultCategories(),
+    weeklyTasks: {},   // { "YYYY-MM-DD": [ { id, text, completed, pinned, categoryId, recurrence, recurrenceGroupId, gcalEventId, createdAt, updatedAt } ] }
+    monthlyTasks: {},  // { "YYYY-MM": [ { id, text, completed, pinned, categoryId, createdAt, updatedAt } ] }
     monthlyNotes: {}   // { "YYYY-MM": "not metni" }
   };
+}
+
+function normalizeCategories(rawCats) {
+  if (!Array.isArray(rawCats)) return cloneDefaultCategories();
+  return rawCats
+    .filter((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim())
+    .map((c) => ({
+      id: String(c.id || `cat_${Math.random().toString(36).slice(2, 7)}`),
+      name: c.name.trim().slice(0, 28),
+      color: /^#[0-9a-fA-F]{6}$/.test(c.color || '') ? c.color : '#7cb342'
+    }));
 }
 
 function normalizeState(raw) {
@@ -26,6 +49,7 @@ function normalizeState(raw) {
   return {
     version: 1,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    categories: normalizeCategories(raw.categories),
     weeklyTasks: raw.weeklyTasks && typeof raw.weeklyTasks === 'object' ? raw.weeklyTasks : {},
     monthlyTasks: raw.monthlyTasks && typeof raw.monthlyTasks === 'object' ? raw.monthlyTasks : {},
     monthlyNotes: raw.monthlyNotes && typeof raw.monthlyNotes === 'object' ? raw.monthlyNotes : {}

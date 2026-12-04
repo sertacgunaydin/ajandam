@@ -243,7 +243,7 @@
         </button>
       </div>
 
-      <form id="task-form" class="task-form">
+      <form id="task-form" class="task-form" novalidate>
         <textarea
           id="task-text-input"
           class="task-textarea"
@@ -252,24 +252,72 @@
           required
         ></textarea>
 
-        <label class="pin-toggle-row" for="task-pin-checkbox">
-          <div class="pin-toggle-info">
-            <span class="pin-toggle-title">
-              <img src="./icons/bjk-logo.png" alt="" class="inline-pin-logo" aria-hidden="true" />
-              Bildirim ekranına sabitle
-            </span>
-            <span class="pin-toggle-desc">Ücretsiz PWA bildirimi olarak bildirim çubuğunda tutar</span>
+        <!-- Kategori Seçici (Renkli Minimalist Çipler) -->
+        <div id="task-category-pills" class="category-pills" role="radiogroup" aria-label="Kategori seç">
+          <!-- app.js tarafından doldurulur -->
+        </div>
+
+        <!-- Kompakt Sabitle & Tekrarla Satırı -->
+        <div class="task-quick-options">
+          <button id="btn-task-pin-toggle" class="compact-option-btn" type="button" aria-pressed="false">
+            <img src="./icons/bjk-logo.png" alt="" class="inline-pin-logo" aria-hidden="true" />
+            <span>Sabitle</span>
+          </button>
+
+          <button id="btn-task-repeat-toggle" class="compact-option-btn" type="button" aria-expanded="false">
+            <svg class="compact-option-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="17 1 21 5 17 9"></polyline>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+              <polyline points="7 23 3 19 7 15"></polyline>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            </svg>
+            <span id="task-repeat-btn-label">Tekrarla</span>
+          </button>
+        </div>
+
+        <!-- Açılır Tekrarlama Paneli -->
+        <div id="task-repeat-panel" class="repeat-panel hidden">
+          <div class="repeat-row">
+            <label class="repeat-label" for="repeat-type-select">Sıklık</label>
+            <select id="repeat-type-select" class="repeat-select">
+              <option value="none">Tekrar yok</option>
+              <option value="daily">Her gün</option>
+              <option value="weekly">Her hafta</option>
+              <option value="monthly">Her ayın belirli günü</option>
+              <option value="yearly">Her yıl</option>
+            </select>
           </div>
-          <input id="task-pin-checkbox" class="toggle-switch" type="checkbox" />
-        </label>
+
+          <div id="repeat-monthday-row" class="repeat-row hidden">
+            <label class="repeat-label" for="repeat-monthday-input">Ayın günü</label>
+            <div class="repeat-inline-field">
+              <span>Her ayın</span>
+              <input id="repeat-monthday-input" class="repeat-num-input" type="number" min="1" max="31" value="1" />
+              <span>. günü</span>
+            </div>
+          </div>
+
+          <div id="repeat-count-row" class="repeat-row hidden">
+            <label class="repeat-label" for="repeat-count-input">Tekrar adedi</label>
+            <div class="repeat-inline-field">
+              <input id="repeat-count-input" class="repeat-num-input" type="number" min="2" max="36" value="12" />
+              <span id="repeat-count-unit">kez</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tekrarlı görev silme seçimi (yalnızca tekrarlı görevde Sil'e basınca açılır) -->
+        <div id="repeat-delete-confirm" class="repeat-delete-bar hidden">
+          <span class="repeat-delete-text">Tekrarlı görev silinsin mi?</span>
+          <div class="repeat-delete-actions">
+            <button id="btn-delete-single" class="btn btn-danger btn-sm" type="button">Sadece bu gün</button>
+            <button id="btn-delete-series" class="btn btn-danger btn-sm" type="button">Sonrakileri de sil</button>
+          </div>
+        </div>
 
         <div class="modal-footer">
           <div class="modal-footer-left">
             <button id="btn-delete-task" class="btn btn-danger hidden" type="button">Sil</button>
-            <a id="btn-open-gcal-template" class="btn btn-ghost btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer" title="Google Takvim'de tam gün etkinlik olarak aç">
-              <span class="gcal-yellow-dot" aria-hidden="true"></span>
-              Takvim'de Aç
-            </a>
           </div>
           <div class="modal-footer-right">
             <button id="btn-cancel-task" class="btn btn-ghost" type="button">İptal</button>
@@ -294,7 +342,33 @@
       </div>
 
       <div class="settings-body">
-        <!-- 1. Google Takvim Senkronizasyonu -->
+        <!-- 1. Kategoriler ve Renkler -->
+        <details class="settings-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">Kategoriler &amp; Renkler</span>
+            <span class="accordion-right">
+              <span id="categories-count-badge" class="status-pill">4</span>
+              <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </summary>
+          <div class="accordion-content">
+            <p class="settings-note">
+              Görevlerin sol kenarında ince renk şeridi olarak görünür. İstediğin isim ve renkte özelleştirebilirsin.
+            </p>
+            <div id="settings-categories-list" class="cat-manage-list">
+              <!-- Mevcut kategoriler JS ile doldurulur -->
+            </div>
+            <div class="cat-add-row">
+              <input id="new-cat-color" class="cat-color-input" type="color" value="#ab47bc" title="Kategori rengi seç" />
+              <input id="new-cat-name" class="text-input" type="text" maxlength="28" placeholder="Yeni kategori adı..." />
+              <button id="btn-add-category" class="btn btn-secondary btn-sm" type="button">Ekle</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- 2. Google Takvim Senkronizasyonu -->
         <details class="settings-accordion">
           <summary class="accordion-summary">
             <span class="accordion-title gcal-heading">

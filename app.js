@@ -1,6 +1,6 @@
 import { AgendaStorage } from './storage.js';
 import { PinNotificationManager } from './notifications.js';
-import { GoogleCalendarSync, buildGoogleCalendarTemplateUrl } from './google-calendar.js';
+import { GoogleCalendarSync } from './google-calendar.js';
 
 const DAY_NAMES = [
   'Pazartesi',
@@ -142,14 +142,31 @@ const el = {
   btnCloseTask: document.getElementById('btn-close-task'),
   taskForm: document.getElementById('task-form'),
   taskTextInput: document.getElementById('task-text-input'),
-  taskPinCheckbox: document.getElementById('task-pin-checkbox'),
+  taskCategoryPills: document.getElementById('task-category-pills'),
+  btnTaskPinToggle: document.getElementById('btn-task-pin-toggle'),
+  btnTaskRepeatToggle: document.getElementById('btn-task-repeat-toggle'),
+  taskRepeatBtnLabel: document.getElementById('task-repeat-btn-label'),
+  taskRepeatPanel: document.getElementById('task-repeat-panel'),
+  repeatTypeSelect: document.getElementById('repeat-type-select'),
+  repeatMonthdayRow: document.getElementById('repeat-monthday-row'),
+  repeatMonthdayInput: document.getElementById('repeat-monthday-input'),
+  repeatCountRow: document.getElementById('repeat-count-row'),
+  repeatCountInput: document.getElementById('repeat-count-input'),
+  repeatCountUnit: document.getElementById('repeat-count-unit'),
+  repeatDeleteConfirm: document.getElementById('repeat-delete-confirm'),
+  btnDeleteSingle: document.getElementById('btn-delete-single'),
+  btnDeleteSeries: document.getElementById('btn-delete-series'),
   btnDeleteTask: document.getElementById('btn-delete-task'),
-  btnOpenGcalTemplate: document.getElementById('btn-open-gcal-template'),
   btnCancelTask: document.getElementById('btn-cancel-task'),
 
   // Ayarlar & Senkronizasyon Modalı
   settingsModal: document.getElementById('settings-modal'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
+  categoriesCountBadge: document.getElementById('categories-count-badge'),
+  settingsCategoriesList: document.getElementById('settings-categories-list'),
+  newCatColor: document.getElementById('new-cat-color'),
+  newCatName: document.getElementById('new-cat-name'),
+  btnAddCategory: document.getElementById('btn-add-category'),
   gcalStatusBadge: document.getElementById('gcal-status-badge'),
   gcalStatusDesc: document.getElementById('gcal-status-desc'),
   gcalClientIdInput: document.getElementById('gcal-client-id-input'),
@@ -179,9 +196,11 @@ let activeWeekMonday = getMondayOfWeek(today);
 let calendarCursor = { year: today.getFullYear(), month: today.getMonth() };
 let monthlyCursor = { year: today.getFullYear(), month: today.getMonth() };
 
-let editingContext = null; // { scope: 'weekly'|'monthly', dateKey, targetDateKey, taskId|null }
+let editingContext = null; // { scope, dateKey, targetDateKey, taskId, isPinned, selectedCategoryId }
 let calendarMode = 'navigate'; // 'navigate' | 'pick-task-date'
 let calendarSelectedKey = null;
+let isDraggingTask = false;
+let suppressNextTaskClick = false;
 let deferredInstallPrompt = null;
 let toastTimer = null;
 let noteSaveTimer = null;
@@ -568,13 +587,94 @@ function getNotificationLabel(scope, dateKey) {
 }
 
 /* ==========================================================================
+   Kategoriler & Tekrarlama Yardımcıları
+   ========================================================================== */
+
+function getCategories() {
+  const state = storage.getState();
+  if (!Array.isArray(state.categories)) state.categories = [];
+  return state.categories;
+}
+
+function getCategoryById(catId) {
+  if (!catId) return null;
+  return getCategories().find((c) => c.id === catId) || null;
+}
+
+function daysInMonth(year, monthIndex) {
+  return new Date(year, monthIndex + 1, 0).getDate();
+}
+
+function getRecurrenceSummaryLabel(rec) {
+  if (!rec || !rec.type || rec.type === 'none') return 'Tekrarla';
+  if (rec.type === 'daily') return 'Her gün';
+  if (rec.type === 'weekly') return 'Her hafta';
+  if (rec.type === 'monthly') return `Her ayın ${rec.dayOfMonth}. günü`;
+  if (rec.type === 'yearly') return 'Her yıl';
+  return 'Tekrarla';
+}
+
+function generateRecurrenceDateKeys(baseDateKey, rec) {
+  const count = Math.max(2, Math.min(36, parseInt(rec.count, 10) || 12));
+  const base = parseDateKey(baseDateKey);
+  const dates = [];
+
+  if (rec.type === 'daily') {
+    for (let i = 0; i < count; i++) {
+      dates.push(formatDateKey(addDays(base, i)));
+    }
+    return dates;
+  }
+
+  if (rec.type === 'weekly') {
+    for (let i = 0; i < count; i++) {
+      dates.push(formatDateKey(addDays(base, i * 7)));
+    }
+    return dates;
+  }
+
+  if (rec.type === 'monthly') {
+    const targetDay = Math.max(1, Math.min(31, parseInt(rec.dayOfMonth, 10) || base.getDate()));
+    // Seçilen gün içinde bulunulan ayda henüz geçmediyse bu aydan, geçtiyse gelecek aydan başlat
+    let startMonthOffset = targetDay < base.getDate() ? 1 : 0;
+    for (let i = 0; i < count; i++) {
+      const mTotal = base.getMonth() + startMonthOffset + i;
+      const y = base.getFullYear() + Math.floor(mTotal / 12);
+      const m = ((mTotal % 12) + 12) % 12;
+      const clampedDay = Math.min(targetDay, daysInMonth(y, m));
+      dates.push(formatDateKey(new Date(y, m, clampedDay)));
+    }
+    return dates;
+  }
+
+  if (rec.type === 'yearly') {
+    const m = base.getMonth();
+    const d = base.getDate();
+    for (let i = 0; i < count; i++) {
+      const y = base.getFullYear() + i;
+      const clampedDay = Math.min(d, daysInMonth(y, m));
+      dates.push(formatDateKey(new Date(y, m, clampedDay)));
+    }
+    return dates;
+  }
+
+  return [baseDateKey];
+}
+
+/* ==========================================================================
    Haftalık Görünüm Render
    ========================================================================== */
 
 function createTaskElement(task, scope, dateKey) {
   const row = document.createElement('div');
-  row.className = `task-item${task.completed ? ' completed' : ''}`;
+  const category = getCategoryById(task.categoryId);
+  row.className = `task-item${task.completed ? ' completed' : ''}${category ? ' has-category' : ''}`;
+  if (category) {
+    row.style.setProperty('--cat-color', category.color);
+  }
   row.dataset.taskId = task.id;
+  row.dataset.scope = scope;
+  row.dataset.dateKey = dateKey;
 
   const checkBtn = document.createElement('button');
   checkBtn.type = 'button';
@@ -598,6 +698,21 @@ function createTaskElement(task, scope, dateKey) {
   row.appendChild(checkBtn);
   row.appendChild(textEl);
 
+  if (task.recurrenceGroupId || (task.recurrence && task.recurrence.type !== 'none')) {
+    const repIcon = document.createElement('span');
+    repIcon.className = 'task-repeat-indicator';
+    repIcon.title = getRecurrenceSummaryLabel(task.recurrence);
+    repIcon.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="17 1 21 5 17 9"></polyline>
+        <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+        <polyline points="7 23 3 19 7 15"></polyline>
+        <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+      </svg>
+    `;
+    row.appendChild(repIcon);
+  }
+
   if (scope === 'weekly' && task.gcalEventId) {
     const gcalDot = document.createElement('span');
     gcalDot.className = 'task-gcal-dot';
@@ -615,6 +730,7 @@ function createTaskElement(task, scope, dateKey) {
 
   row.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (suppressNextTaskClick) return;
     openTaskModal({ scope, dateKey, taskId: task.id });
   });
 
@@ -752,56 +868,149 @@ function renderMonthlyPlan() {
    Görev CRUD & Bildirim Sabitleme
    ========================================================================== */
 
-function updateGcalTemplateLink() {
-  if (!editingContext || editingContext.scope !== 'weekly') {
-    el.btnOpenGcalTemplate.classList.add('hidden');
-    return;
+function renderTaskCategoryPills() {
+  if (!editingContext) return;
+  const cats = getCategories();
+  const selectedId = editingContext.selectedCategoryId || null;
+
+  el.taskCategoryPills.innerHTML = '';
+
+  const noneBtn = document.createElement('button');
+  noneBtn.type = 'button';
+  noneBtn.className = `cat-pill${!selectedId ? ' active' : ''}`;
+  noneBtn.style.setProperty('--cat-color', '#737780');
+  noneBtn.innerHTML = '<span class="cat-pill-dot"></span><span>Yok</span>';
+  noneBtn.addEventListener('click', () => {
+    if (!editingContext) return;
+    editingContext.selectedCategoryId = null;
+    renderTaskCategoryPills();
+  });
+  el.taskCategoryPills.appendChild(noneBtn);
+
+  for (const cat of cats) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `cat-pill${selectedId === cat.id ? ' active' : ''}`;
+    btn.style.setProperty('--cat-color', cat.color);
+
+    const dot = document.createElement('span');
+    dot.className = 'cat-pill-dot';
+
+    const lbl = document.createElement('span');
+    lbl.textContent = cat.name;
+
+    btn.appendChild(dot);
+    btn.appendChild(lbl);
+    btn.addEventListener('click', () => {
+      if (!editingContext) return;
+      editingContext.selectedCategoryId = editingContext.selectedCategoryId === cat.id ? null : cat.id;
+      renderTaskCategoryPills();
+    });
+    el.taskCategoryPills.appendChild(btn);
   }
-  const text = el.taskTextInput.value.trim();
-  if (!text) {
-    el.btnOpenGcalTemplate.classList.add('hidden');
-    return;
+}
+
+function updatePinToggleUI() {
+  if (!editingContext) return;
+  const active = Boolean(editingContext.isPinned);
+  el.btnTaskPinToggle.classList.toggle('active', active);
+  el.btnTaskPinToggle.setAttribute('aria-pressed', String(active));
+}
+
+function readRecurrenceFromUI() {
+  const type = el.repeatTypeSelect.value || 'none';
+  if (type === 'none') return null;
+  const count = Math.max(2, Math.min(36, parseInt(el.repeatCountInput.value, 10) || 12));
+  const dayOfMonth = Math.max(1, Math.min(31, parseInt(el.repeatMonthdayInput.value, 10) || 1));
+  return {
+    type,
+    count,
+    ...(type === 'monthly' ? { dayOfMonth } : {})
+  };
+}
+
+function updateRepeatPanelUI({ setSmartDefaults = false } = {}) {
+  const type = el.repeatTypeSelect.value || 'none';
+  const showMonthDay = type === 'monthly';
+  const showCount = type !== 'none';
+
+  el.repeatMonthdayRow.classList.toggle('hidden', !showMonthDay);
+  el.repeatCountRow.classList.toggle('hidden', !showCount);
+
+  const units = { daily: 'gün', weekly: 'hafta', monthly: 'ay', yearly: 'yıl' };
+  const defaults = { daily: 14, weekly: 12, monthly: 12, yearly: 5 };
+  if (units[type]) {
+    el.repeatCountUnit.textContent = units[type];
   }
-  const activeDateKey = editingContext.targetDateKey || editingContext.dateKey;
-  el.btnOpenGcalTemplate.href = buildGoogleCalendarTemplateUrl(text, activeDateKey);
-  el.btnOpenGcalTemplate.classList.remove('hidden');
+  if (setSmartDefaults && defaults[type]) {
+    el.repeatCountInput.value = String(defaults[type]);
+  }
+
+  const rec = readRecurrenceFromUI();
+  el.taskRepeatBtnLabel.textContent = getRecurrenceSummaryLabel(rec);
+  el.btnTaskRepeatToggle.classList.toggle('active', Boolean(rec));
 }
 
 function openTaskModal({ scope, dateKey, taskId }) {
-  editingContext = { scope, dateKey, targetDateKey: dateKey, taskId };
+  let task = null;
+  if (taskId) {
+    task = getTasksList(scope, dateKey).find((t) => t.id === taskId);
+    if (!task) return;
+  }
+
+  editingContext = {
+    scope,
+    dateKey,
+    targetDateKey: dateKey,
+    taskId: task ? task.id : null,
+    isPinned: Boolean(task && task.pinned && !task.completed),
+    selectedCategoryId: task?.categoryId || null,
+    hadRecurrenceGroupId: task?.recurrenceGroupId || null
+  };
+
   const label = getLabelForContext(scope, dateKey);
+  const isWeekly = scope === 'weekly';
 
   // Haftalık görevlerde tarih tıklanabilir, aylık hedeflerde sabit metin olsun
-  el.btnTaskDatePicker.disabled = scope !== 'weekly';
+  el.btnTaskDatePicker.disabled = !isWeekly;
+  el.btnTaskRepeatToggle.classList.toggle('hidden', !isWeekly);
+  el.taskRepeatPanel.classList.add('hidden');
+  el.btnTaskRepeatToggle.setAttribute('aria-expanded', 'false');
+  el.repeatDeleteConfirm.classList.add('hidden');
 
-  const pinDesc = el.taskModal.querySelector('.pin-toggle-desc');
-  if (taskId) {
-    const task = getTasksList(scope, dateKey).find((t) => t.id === taskId);
-    if (!task) return;
+  if (task) {
     el.taskModalTitle.textContent = 'Görevi Düzenle';
     el.taskModalSubtitle.textContent = label;
     el.taskTextInput.value = task.text;
-    el.taskPinCheckbox.checked = Boolean(task.pinned && !task.completed);
-    el.taskPinCheckbox.disabled = Boolean(task.completed);
-    if (pinDesc) {
-      pinDesc.textContent = task.completed
-        ? 'Tamamlanan görev sabitlenemez (önce tik işaretini kaldır)'
-        : 'Ücretsiz PWA bildirimi olarak bildirim çubuğunda tutar';
-    }
+    el.btnTaskPinToggle.disabled = Boolean(task.completed);
+    el.btnTaskPinToggle.title = task.completed
+      ? 'Tamamlanan görev sabitlenemez (önce tik işaretini kaldır)'
+      : 'Bildirim ekranına sabitle';
     el.btnDeleteTask.classList.remove('hidden');
+
+    const existingRec = task.recurrence && task.recurrence.type !== 'none' ? task.recurrence : null;
+    el.repeatTypeSelect.value = existingRec ? existingRec.type : 'none';
+    const dObj = parseDateKey(isWeekly ? dateKey : formatDateKey(new Date()));
+    el.repeatMonthdayInput.value = String(existingRec?.dayOfMonth || dObj.getDate());
+    el.repeatCountInput.value = String(existingRec?.count || 12);
   } else {
     el.taskModalTitle.textContent = scope === 'monthly' ? 'Yeni Aylık Hedef' : 'Yeni Görev';
     el.taskModalSubtitle.textContent = label;
     el.taskTextInput.value = '';
-    el.taskPinCheckbox.checked = false;
-    el.taskPinCheckbox.disabled = false;
-    if (pinDesc) {
-      pinDesc.textContent = 'Ücretsiz PWA bildirimi olarak bildirim çubuğunda tutar';
-    }
+    el.btnTaskPinToggle.disabled = false;
+    el.btnTaskPinToggle.title = 'Bildirim ekranına sabitle';
     el.btnDeleteTask.classList.add('hidden');
+
+    el.repeatTypeSelect.value = 'none';
+    const dObj = parseDateKey(isWeekly ? dateKey : formatDateKey(new Date()));
+    el.repeatMonthdayInput.value = String(dObj.getDate());
+    el.repeatCountInput.value = '12';
   }
 
-  updateGcalTemplateLink();
+  renderTaskCategoryPills();
+  updatePinToggleUI();
+  updateRepeatPanelUI();
+
   el.taskModal.classList.remove('hidden');
   el.taskModal.setAttribute('aria-hidden', 'false');
   requestAnimationFrame(() => {
@@ -814,6 +1023,8 @@ function openTaskModal({ scope, dateKey, taskId }) {
 function closeTaskModal() {
   el.taskModal.classList.add('hidden');
   el.taskModal.setAttribute('aria-hidden', 'true');
+  el.taskRepeatPanel.classList.add('hidden');
+  el.repeatDeleteConfirm.classList.add('hidden');
   editingContext = null;
 }
 
@@ -822,23 +1033,42 @@ async function saveTaskFromModal() {
   const text = el.taskTextInput.value.trim();
   if (!text) return;
 
-  const { scope, dateKey: originalDateKey, targetDateKey, taskId } = editingContext;
+  const {
+    scope,
+    dateKey: originalDateKey,
+    targetDateKey,
+    taskId,
+    isPinned: wantPinned,
+    selectedCategoryId,
+    hadRecurrenceGroupId
+  } = editingContext;
+
   const finalDateKey = scope === 'weekly' ? (targetDateKey || originalDateKey) : originalDateKey;
   const dateChanged = scope === 'weekly' && Boolean(taskId) && finalDateKey !== originalDateKey;
-  const wantPinned = el.taskPinCheckbox.checked;
+  const rec = scope === 'weekly' ? readRecurrenceFromUI() : null;
   const now = Date.now();
+
   let targetTask;
   let wasPinned = false;
+  let createdRecurringItems = [];
 
   if (taskId) {
     const origList = [...getTasksList(scope, originalDateKey)];
     const idx = origList.findIndex((t) => t.id === taskId);
     if (idx === -1) return;
     wasPinned = Boolean(origList[idx].pinned);
+
+    const prevRecType = origList[idx].recurrence?.type || 'none';
+    const newlyAddedRecurrence = scope === 'weekly' && rec && prevRecType === 'none' && !hadRecurrenceGroupId;
+    const groupId = newlyAddedRecurrence ? generateId('rg') : (hadRecurrenceGroupId || null);
+
     targetTask = {
       ...origList[idx],
       text,
+      categoryId: selectedCategoryId || null,
       pinned: wantPinned && !origList[idx].completed,
+      recurrence: rec || null,
+      recurrenceGroupId: rec ? groupId : null,
       updatedAt: now
     };
 
@@ -851,12 +1081,53 @@ async function saveTaskFromModal() {
       origList[idx] = targetTask;
       setTasksList(scope, originalDateKey, origList);
     }
+
+    // Var olan tekil göreve yeni tekrar eklendiyse sonraki tekrarları da oluştur
+    if (newlyAddedRecurrence) {
+      const allDates = generateRecurrenceDateKeys(finalDateKey, rec).filter((dk) => dk !== finalDateKey);
+      for (const dk of allDates) {
+        const clone = {
+          id: generateId('w'),
+          text,
+          completed: false,
+          pinned: false,
+          categoryId: selectedCategoryId || null,
+          recurrence: rec,
+          recurrenceGroupId: groupId,
+          createdAt: now,
+          updatedAt: now
+        };
+        setTasksList('weekly', dk, [...getTasksList('weekly', dk), clone]);
+        createdRecurringItems.push({ dateKey: dk, taskId: clone.id });
+      }
+    }
+  } else if (scope === 'weekly' && rec) {
+    // Yeni tekrarlı görev: seçilen sıklığa göre tüm günlere oluştur
+    const groupId = generateId('rg');
+    const allDates = generateRecurrenceDateKeys(finalDateKey, rec);
+    allDates.forEach((dk, index) => {
+      const item = {
+        id: generateId('w'),
+        text,
+        completed: false,
+        pinned: index === 0 ? wantPinned : false,
+        categoryId: selectedCategoryId || null,
+        recurrence: rec,
+        recurrenceGroupId: groupId,
+        createdAt: now,
+        updatedAt: now
+      };
+      if (index === 0) targetTask = item;
+      setTasksList('weekly', dk, [...getTasksList('weekly', dk), item]);
+      createdRecurringItems.push({ dateKey: dk, taskId: item.id });
+    });
   } else {
     targetTask = {
       id: generateId(scope === 'monthly' ? 'm' : 'w'),
       text,
       completed: false,
       pinned: wantPinned,
+      categoryId: selectedCategoryId || null,
       createdAt: now,
       updatedAt: now
     };
@@ -865,40 +1136,56 @@ async function saveTaskFromModal() {
   }
 
   // Modalı anında kapat ve arayüzü güncelle
+  const firstRecurringDateKey = createdRecurringItems[0]?.dateKey || finalDateKey;
   closeTaskModal();
   renderAll();
 
-  if (dateChanged) {
+  if (createdRecurringItems.length > 0 && !taskId) {
+    showToast(`${createdRecurringItems.length} tekrarlı görev eklendi (${getRecurrenceSummaryLabel(rec)})`);
+    flashDayCard(firstRecurringDateKey);
+  } else if (createdRecurringItems.length > 0 && taskId) {
+    showToast(`Görev ve ${createdRecurringItems.length} sonraki tekrarı oluşturuldu`);
+  } else if (dateChanged) {
     showToast(`Görev ${formatShortDate(parseDateKey(finalDateKey))} tarihine taşındı`);
     flashDayCard(finalDateKey);
   }
 
-  // Google Takvim otomatik senkronizasyonu (tarih değiştiyse etkinlik de yeni güne taşınır)
+  // Google Takvim otomatik senkronizasyonu
   if (scope === 'weekly') {
-    syncWeeklyTaskToGcal(finalDateKey, targetTask.id);
+    if (createdRecurringItems.length > 0) {
+      if (taskId) syncWeeklyTaskToGcal(finalDateKey, targetTask.id);
+      (async () => {
+        for (const item of createdRecurringItems) {
+          await syncWeeklyTaskToGcal(item.dateKey, item.taskId);
+        }
+      })();
+    } else if (targetTask) {
+      syncWeeklyTaskToGcal(finalDateKey, targetTask.id);
+    }
   }
 
   // Bildirim sabitleme veya kaldırma işlemi
-  if (targetTask.pinned) {
+  const pinDateKey = !taskId && createdRecurringItems.length > 0 ? firstRecurringDateKey : finalDateKey;
+  if (targetTask && targetTask.pinned) {
     const res = await notifier.pinTask({
       task: targetTask,
       scope,
-      dateKey: finalDateKey,
-      label: getNotificationLabel(scope, finalDateKey)
+      dateKey: pinDateKey,
+      label: getNotificationLabel(scope, pinDateKey)
     });
     if (!res.ok) {
-      const currentList = [...getTasksList(scope, finalDateKey)];
+      const currentList = [...getTasksList(scope, pinDateKey)];
       const i = currentList.findIndex((t) => t.id === targetTask.id);
       if (i !== -1) {
         currentList[i] = { ...currentList[i], pinned: false };
-        setTasksList(scope, finalDateKey, currentList);
+        setTasksList(scope, pinDateKey, currentList);
         renderAll();
       }
       showToast(res.reason, 3600);
-    } else if (!dateChanged) {
+    } else if (!dateChanged && createdRecurringItems.length === 0) {
       showToast('Görev bildirim ekranına sabitlendi');
     }
-  } else if (wasPinned) {
+  } else if (wasPinned && targetTask) {
     notifier.unpinTask(targetTask.id);
     if (!dateChanged) {
       showToast('Bildirim sabitlemesi kaldırıldı');
@@ -906,12 +1193,45 @@ async function saveTaskFromModal() {
   }
 }
 
-function deleteEditingTask() {
+function executeDeleteTask({ deleteFutureSeries = false } = {}) {
   if (!editingContext || !editingContext.taskId) return;
   const { scope, dateKey, taskId } = editingContext;
   const existing = getTasksList(scope, dateKey).find((t) => t.id === taskId);
-  const wasPinned = Boolean(existing?.pinned);
-  const gcalEventId = existing?.gcalEventId || null;
+  if (!existing) return;
+
+  if (deleteFutureSeries && scope === 'weekly' && existing.recurrenceGroupId) {
+    const groupId = existing.recurrenceGroupId;
+    const state = storage.getState();
+    const gcalToDelete = [];
+    let removedCount = 0;
+
+    for (const [dk, list] of Object.entries(state.weeklyTasks || {})) {
+      if (!Array.isArray(list) || dk < dateKey) continue;
+      const kept = [];
+      for (const t of list) {
+        if (t.recurrenceGroupId === groupId) {
+          removedCount++;
+          if (t.pinned) notifier.unpinTask(t.id);
+          if (t.gcalEventId) gcalToDelete.push(t.gcalEventId);
+        } else {
+          kept.push(t);
+        }
+      }
+      if (kept.length === 0) delete state.weeklyTasks[dk];
+      else state.weeklyTasks[dk] = kept;
+    }
+
+    storage.commit();
+    closeTaskModal();
+    renderAll();
+    showToast(`${removedCount} tekrarlı görev silindi`);
+
+    gcalToDelete.forEach((evId) => gcal.deleteWeeklyTaskEvent(evId));
+    return;
+  }
+
+  const wasPinned = Boolean(existing.pinned);
+  const gcalEventId = existing.gcalEventId || null;
   const list = getTasksList(scope, dateKey).filter((t) => t.id !== taskId);
 
   setTasksList(scope, dateKey, list);
@@ -925,6 +1245,17 @@ function deleteEditingTask() {
   if (scope === 'weekly' && gcalEventId) {
     gcal.deleteWeeklyTaskEvent(gcalEventId);
   }
+}
+
+function deleteEditingTask() {
+  if (!editingContext || !editingContext.taskId) return;
+  const { scope, dateKey, taskId } = editingContext;
+  const existing = getTasksList(scope, dateKey).find((t) => t.id === taskId);
+  if (scope === 'weekly' && existing?.recurrenceGroupId) {
+    el.repeatDeleteConfirm.classList.remove('hidden');
+    return;
+  }
+  executeDeleteTask({ deleteFutureSeries: false });
 }
 
 function toggleTaskComplete(scope, dateKey, taskId) {
@@ -1047,7 +1378,11 @@ function selectTaskDateFromCalendar(cellKey) {
   if (editingContext && editingContext.scope === 'weekly') {
     editingContext.targetDateKey = cellKey;
     el.taskModalSubtitle.textContent = getLabelForContext('weekly', cellKey);
-    updateGcalTemplateLink();
+    const chosenDate = parseDateKey(cellKey);
+    if (el.repeatTypeSelect.value === 'monthly') {
+      el.repeatMonthdayInput.value = String(chosenDate.getDate());
+      updateRepeatPanelUI();
+    }
   }
   closeCalendarModal();
 }
@@ -1259,11 +1594,101 @@ function openSettingsModal() {
 
   el.syncKeyInput.value = storage.getSyncKey();
   el.gcalClientIdInput.value = gcal.getClientId();
+  renderSettingsCategories();
   updateGcalStatusUI(gcal.getStatus());
   updateSyncStatusUI(storage.getStatus());
   renderPinnedSection();
   el.settingsModal.classList.remove('hidden');
   el.settingsModal.setAttribute('aria-hidden', 'false');
+}
+
+function renderSettingsCategories() {
+  const cats = getCategories();
+  el.categoriesCountBadge.textContent = String(cats.length);
+  el.settingsCategoriesList.innerHTML = '';
+
+  if (cats.length === 0) {
+    el.settingsCategoriesList.innerHTML = '<p class="empty-hint">Henüz kategori yok. Aşağıdan ekleyebilirsin.</p>';
+    return;
+  }
+
+  for (const cat of cats) {
+    const row = document.createElement('div');
+    row.className = 'cat-manage-row';
+
+    const colorInput = document.createElement('input');
+    colorInput.type = 'color';
+    colorInput.className = 'cat-color-input';
+    colorInput.value = cat.color;
+    colorInput.title = 'Rengi değiştir';
+    colorInput.addEventListener('change', () => {
+      cat.color = colorInput.value;
+      storage.commit();
+      renderAll();
+    });
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'text-input';
+    nameInput.maxLength = 28;
+    nameInput.value = cat.name;
+    nameInput.addEventListener('change', () => {
+      const cleaned = nameInput.value.trim();
+      if (!cleaned) {
+        nameInput.value = cat.name;
+        return;
+      }
+      cat.name = cleaned;
+      storage.commit();
+      renderAll();
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'cat-delete-btn';
+    delBtn.title = 'Kategoriyi sil';
+    delBtn.setAttribute('aria-label', `${cat.name} kategorisini sil`);
+    delBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    `;
+    delBtn.addEventListener('click', () => {
+      const state = storage.getState();
+      state.categories = getCategories().filter((c) => c.id !== cat.id);
+      storage.commit();
+      renderSettingsCategories();
+      renderAll();
+      showToast('Kategori silindi');
+    });
+
+    row.appendChild(colorInput);
+    row.appendChild(nameInput);
+    row.appendChild(delBtn);
+    el.settingsCategoriesList.appendChild(row);
+  }
+}
+
+function addNewCategoryFromSettings() {
+  const name = el.newCatName.value.trim();
+  if (!name) {
+    el.newCatName.focus();
+    return;
+  }
+  const color = el.newCatColor.value || '#7cb342';
+  const state = storage.getState();
+  if (!Array.isArray(state.categories)) state.categories = [];
+  state.categories.push({
+    id: generateId('cat'),
+    name: name.slice(0, 28),
+    color
+  });
+  storage.commit();
+  el.newCatName.value = '';
+  renderSettingsCategories();
+  renderAll();
+  showToast(`"${name}" kategorisi eklendi`);
 }
 
 function closeSettingsModal() {
@@ -1373,7 +1798,7 @@ function setupSwipeNavigation() {
   el.weekViewport.addEventListener(
     'touchstart',
     (e) => {
-      if (e.touches.length !== 1 || isAnyOverlayOpen()) return;
+      if (e.touches.length !== 1 || isAnyOverlayOpen() || isDraggingTask) return;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       tracking = true;
@@ -1386,7 +1811,7 @@ function setupSwipeNavigation() {
   el.weekViewport.addEventListener(
     'touchmove',
     (e) => {
-      if (!tracking || ptrBusy || e.touches.length !== 1) return;
+      if (!tracking || ptrBusy || isDraggingTask || e.touches.length !== 1) return;
       const dx = e.touches[0].clientX - startX;
       const dy = e.touches[0].clientY - startY;
 
@@ -1417,6 +1842,10 @@ function setupSwipeNavigation() {
     async (e) => {
       if (!tracking || e.changedTouches.length === 0) return;
       tracking = false;
+      if (isDraggingTask) {
+        resetPtr();
+        return;
+      }
 
       if (pullingDown) {
         const shouldSync = pullDistance >= PTR_THRESHOLD;
@@ -1457,6 +1886,290 @@ function setupSwipeNavigation() {
     },
     { passive: true }
   );
+}
+
+/* ==========================================================================
+   Sürükle-Bırak (Drag & Drop — Mobil Uzun Basma + Masaüstü Fare)
+   ========================================================================== */
+
+function setupTaskDragAndDrop() {
+  const LONG_PRESS_MS = 280;
+  const MOUSE_DRAG_THRESHOLD = 6;
+  const TOUCH_CANCEL_DIST = 9;
+
+  let pending = null;
+  let active = null;
+  let dropIndicator = null;
+
+  const ensureIndicator = () => {
+    if (!dropIndicator) {
+      dropIndicator = document.createElement('div');
+      dropIndicator.className = 'drop-indicator';
+    }
+    return dropIndicator;
+  };
+
+  const clearDragVisuals = () => {
+    if (dropIndicator && dropIndicator.parentNode) {
+      dropIndicator.parentNode.removeChild(dropIndicator);
+    }
+    document.querySelectorAll('.day-card.drag-over').forEach((c) => c.classList.remove('drag-over'));
+    if (active) {
+      active.sourceEl.classList.remove('dragging-source');
+      if (active.ghostEl && active.ghostEl.parentNode) {
+        active.ghostEl.parentNode.removeChild(active.ghostEl);
+      }
+    }
+  };
+
+  const startDragging = (p, clientX, clientY) => {
+    const rect = p.el.getBoundingClientRect();
+    const ghost = p.el.cloneNode(true);
+    ghost.classList.add('drag-ghost');
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.left = `${rect.left}px`;
+    ghost.style.top = `${rect.top}px`;
+    document.body.appendChild(ghost);
+
+    p.el.classList.add('dragging-source');
+    isDraggingTask = true;
+
+    if (p.pointerType === 'touch' && navigator.vibrate) {
+      try { navigator.vibrate(25); } catch {}
+    }
+
+    active = {
+      pointerId: p.pointerId,
+      pointerType: p.pointerType,
+      sourceEl: p.el,
+      ghostEl: ghost,
+      scope: p.scope,
+      sourceDateKey: p.dateKey,
+      taskId: p.taskId,
+      offsetX: clientX - rect.left,
+      offsetY: clientY - rect.top,
+      targetDateKey: p.dateKey,
+      targetIndex: -1
+    };
+
+    updateDropTarget(clientX, clientY);
+  };
+
+  const updateDropTarget = (clientX, clientY) => {
+    if (!active) return;
+
+    active.ghostEl.style.left = `${Math.round(clientX - active.offsetX)}px`;
+    active.ghostEl.style.top = `${Math.round(clientY - active.offsetY)}px`;
+
+    document.querySelectorAll('.day-card.drag-over').forEach((c) => c.classList.remove('drag-over'));
+
+    const hitEls = document.elementsFromPoint(clientX, clientY);
+    let containerBody = null;
+    let targetDateKey = null;
+
+    if (active.scope === 'weekly') {
+      const card = hitEls.find((node) => node.classList && node.classList.contains('day-card'));
+      if (card) {
+        card.classList.add('drag-over');
+        targetDateKey = card.dataset.dateKey;
+        containerBody = card.querySelector('.day-card-body');
+      }
+    } else if (active.scope === 'monthly') {
+      const mBody = hitEls.find((node) => node.id === 'monthly-task-body');
+      if (mBody) {
+        targetDateKey = active.sourceDateKey;
+        containerBody = mBody;
+      }
+    }
+
+    if (!containerBody || !targetDateKey) {
+      if (dropIndicator && dropIndicator.parentNode) {
+        dropIndicator.parentNode.removeChild(dropIndicator);
+      }
+      active.targetDateKey = null;
+      active.targetIndex = -1;
+      return;
+    }
+
+    const siblings = Array.from(containerBody.querySelectorAll(':scope > .task-item')).filter(
+      (item) => item !== active.sourceEl
+    );
+
+    let insertBeforeEl = null;
+    let insertIndex = siblings.length;
+
+    for (let i = 0; i < siblings.length; i++) {
+      const box = siblings[i].getBoundingClientRect();
+      if (clientY < box.top + box.height / 2) {
+        insertBeforeEl = siblings[i];
+        insertIndex = i;
+        break;
+      }
+    }
+
+    const ind = ensureIndicator();
+    if (insertBeforeEl) {
+      containerBody.insertBefore(ind, insertBeforeEl);
+    } else {
+      const filler = containerBody.querySelector(':scope > .day-empty-filler');
+      if (filler) containerBody.insertBefore(ind, filler);
+      else containerBody.appendChild(ind);
+    }
+
+    active.targetDateKey = targetDateKey;
+    active.targetIndex = insertIndex;
+  };
+
+  const commitDrop = () => {
+    if (!active) return;
+    const { scope, sourceDateKey, targetDateKey, taskId, targetIndex } = active;
+    clearDragVisuals();
+    active = null;
+    isDraggingTask = false;
+    suppressNextTaskClick = true;
+    setTimeout(() => { suppressNextTaskClick = false; }, 260);
+
+    if (!targetDateKey || targetIndex < 0) return;
+
+    const origList = [...getTasksList(scope, sourceDateKey)];
+    const oldIdx = origList.findIndex((t) => t.id === taskId);
+    if (oldIdx === -1) return;
+
+    const [movedTask] = origList.splice(oldIdx, 1);
+
+    if (sourceDateKey === targetDateKey) {
+      const clampedIdx = Math.max(0, Math.min(origList.length, targetIndex));
+      if (clampedIdx === oldIdx) return;
+      origList.splice(clampedIdx, 0, movedTask);
+      setTasksList(scope, sourceDateKey, origList);
+      renderAll();
+      return;
+    }
+
+    // Farklı güne taşındı
+    movedTask.updatedAt = Date.now();
+    setTasksList(scope, sourceDateKey, origList);
+    const destList = [...getTasksList(scope, targetDateKey)];
+    const clampedIdx = Math.max(0, Math.min(destList.length, targetIndex));
+    destList.splice(clampedIdx, 0, movedTask);
+    setTasksList(scope, targetDateKey, destList);
+    renderAll();
+
+    showToast(`Görev ${formatShortDate(parseDateKey(targetDateKey))} tarihine taşındı`);
+    flashDayCard(targetDateKey);
+
+    if (scope === 'weekly') {
+      syncWeeklyTaskToGcal(targetDateKey, movedTask.id);
+      if (movedTask.pinned && !movedTask.completed) {
+        notifier.pinTask({
+          task: movedTask,
+          scope: 'weekly',
+          dateKey: targetDateKey,
+          label: getNotificationLabel('weekly', targetDateKey)
+        });
+      }
+    }
+  };
+
+  const cancelAll = () => {
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending = null;
+    }
+    if (active) {
+      clearDragVisuals();
+      active = null;
+      isDraggingTask = false;
+    }
+  };
+
+  const onPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('.task-check-btn')) return;
+
+    const taskEl = e.target.closest('.task-item');
+    if (!taskEl || !taskEl.dataset.taskId) return;
+
+    const scope = taskEl.dataset.scope;
+    const dateKey = taskEl.dataset.dateKey;
+    const taskId = taskEl.dataset.taskId;
+    if (!scope || !dateKey || !taskId) return;
+
+    cancelAll();
+
+    pending = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      el: taskEl,
+      scope,
+      dateKey,
+      taskId,
+      startX: e.clientX,
+      startY: e.clientY,
+      timer: null
+    };
+
+    if (e.pointerType === 'touch') {
+      pending.timer = setTimeout(() => {
+        if (!pending) return;
+        const p = pending;
+        pending = null;
+        startDragging(p, p.startX, p.startY);
+      }, LONG_PRESS_MS);
+    }
+  };
+
+  const onPointerMove = (e) => {
+    if (active && e.pointerId === active.pointerId) {
+      if (e.cancelable) e.preventDefault();
+      updateDropTarget(e.clientX, e.clientY);
+      return;
+    }
+
+    if (pending && e.pointerId === pending.pointerId) {
+      const dx = e.clientX - pending.startX;
+      const dy = e.clientY - pending.startY;
+      const dist = Math.hypot(dx, dy);
+
+      if (pending.pointerType === 'touch') {
+        if (dist > TOUCH_CANCEL_DIST) {
+          clearTimeout(pending.timer);
+          pending = null;
+        }
+      } else if (dist > MOUSE_DRAG_THRESHOLD) {
+        const p = pending;
+        pending = null;
+        startDragging(p, e.clientX, e.clientY);
+      }
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (pending && e.pointerId === pending.pointerId) {
+      clearTimeout(pending.timer);
+      pending = null;
+    }
+    if (active && e.pointerId === active.pointerId) {
+      commitDrop();
+    }
+  };
+
+  // Dokunmatik sürükleme sırasında tarayıcı kaydırmasını kilitle
+  document.addEventListener(
+    'touchmove',
+    (e) => {
+      if (isDraggingTask && e.cancelable) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  el.weekGrid.addEventListener('pointerdown', onPointerDown);
+  el.monthlyTaskBody.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove, { passive: false });
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', cancelAll);
 }
 
 /* ==========================================================================
@@ -1598,17 +2311,32 @@ function bindEvents() {
       initialDateKey: editingContext.targetDateKey || editingContext.dateKey
     });
   });
+  el.btnTaskPinToggle.addEventListener('click', () => {
+    if (!editingContext || el.btnTaskPinToggle.disabled) return;
+    editingContext.isPinned = !editingContext.isPinned;
+    updatePinToggleUI();
+  });
+  el.btnTaskRepeatToggle.addEventListener('click', () => {
+    const isHidden = el.taskRepeatPanel.classList.toggle('hidden');
+    el.btnTaskRepeatToggle.setAttribute('aria-expanded', String(!isHidden));
+  });
+  el.repeatTypeSelect.addEventListener('change', () => {
+    updateRepeatPanelUI({ setSmartDefaults: true });
+  });
+  el.repeatMonthdayInput.addEventListener('input', () => updateRepeatPanelUI());
+  el.repeatCountInput.addEventListener('input', () => updateRepeatPanelUI());
   el.btnCloseTask.addEventListener('click', closeTaskModal);
   el.btnCancelTask.addEventListener('click', closeTaskModal);
   el.taskModal.addEventListener('click', (e) => {
     if (e.target === el.taskModal) closeTaskModal();
   });
   el.btnDeleteTask.addEventListener('click', deleteEditingTask);
+  el.btnDeleteSingle.addEventListener('click', () => executeDeleteTask({ deleteFutureSeries: false }));
+  el.btnDeleteSeries.addEventListener('click', () => executeDeleteTask({ deleteFutureSeries: true }));
   el.taskForm.addEventListener('submit', (e) => {
     e.preventDefault();
     saveTaskFromModal();
   });
-  el.taskTextInput.addEventListener('input', updateGcalTemplateLink);
   el.taskTextInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -1620,6 +2348,13 @@ function bindEvents() {
   el.btnCloseSettings.addEventListener('click', closeSettingsModal);
   el.settingsModal.addEventListener('click', (e) => {
     if (e.target === el.settingsModal) closeSettingsModal();
+  });
+  el.btnAddCategory.addEventListener('click', addNewCategoryFromSettings);
+  el.newCatName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addNewCategoryFromSettings();
+    }
   });
 
   // Google Takvim Kontrolleri
@@ -1740,6 +2475,7 @@ function bindEvents() {
   });
 
   setupSwipeNavigation();
+  setupTaskDragAndDrop();
 }
 
 /* ==========================================================================

@@ -405,6 +405,11 @@ button {
   animation: cardFlash 1.2s ease;
 }
 
+.day-card.drag-over {
+  border-color: var(--accent-green);
+  box-shadow: inset 0 0 0 1px rgba(124, 179, 66, 0.35);
+}
+
 @keyframes cardFlash {
   0%, 100% {
     box-shadow: 0 0 0 0 rgba(124, 179, 66, 0);
@@ -507,13 +512,59 @@ button {
   padding: 7px 7px;
   background-color: var(--bg-task);
   border-radius: var(--radius);
+  border-left: 3px solid transparent;
   cursor: pointer;
-  transition: background-color 0.14s ease, opacity 0.18s ease;
+  transition: background-color 0.14s ease, opacity 0.18s ease, border-color 0.16s ease;
   user-select: none;
+  touch-action: pan-y;
+}
+
+.task-item.has-category {
+  border-left-color: var(--cat-color, transparent);
+}
+
+.task-item.dragging-source {
+  opacity: 0.25;
 }
 
 .task-item:hover {
   background-color: var(--bg-task-hover);
+}
+
+.drop-indicator {
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--accent-green);
+  margin: -1px 2px;
+  pointer-events: none;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 120;
+  pointer-events: none;
+  margin: 0;
+  background-color: #1c1e22;
+  border: 1px solid var(--accent-green);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  transform: scale(1.03);
+  opacity: 0.96;
+}
+
+.task-repeat-indicator {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.task-repeat-indicator svg {
+  width: 12px;
+  height: 12px;
 }
 
 .task-check-btn {
@@ -857,7 +908,8 @@ button {
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
+  overflow-y: auto;
 }
 
 .task-textarea {
@@ -877,42 +929,231 @@ button {
   border-color: var(--accent-green);
 }
 
-.pin-toggle-row {
+/* Kategori Çipleri (Görev Modalı) */
+.category-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background-color: #16181b;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cat-pill:hover {
+  background-color: #1e2126;
+  color: var(--text-primary);
+}
+
+.cat-pill.active {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--cat-color, var(--accent-green));
+  box-shadow: inset 2px 0 0 var(--cat-color, var(--accent-green));
+}
+
+.cat-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--cat-color, #6c7078);
+  flex-shrink: 0;
+}
+
+/* Kompakt Sabitle & Tekrarla Satırı */
+.task-quick-options {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.compact-option-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #cfd3da;
+  background-color: #16181b;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.compact-option-btn:hover:not(:disabled) {
+  background-color: #202328;
+  color: #ffffff;
+}
+
+.compact-option-btn.active {
+  background-color: rgba(124, 179, 66, 0.16);
+  border-color: var(--accent-green);
+  color: #ffffff;
+}
+
+.compact-option-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.compact-option-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* Tekrarla Açılır Paneli */
+.repeat-panel {
   padding: 9px 10px;
   background-color: #16181b;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.pin-toggle-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
 }
 
-.pin-toggle-title {
+.repeat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.repeat-label {
+  flex-shrink: 0;
+  color: #cfd3da;
+}
+
+.repeat-select {
+  flex: 1;
+  max-width: 210px;
+  padding: 5px 8px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.repeat-select:focus {
+  border-color: var(--accent-green);
+}
+
+.repeat-inline-field {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.inline-pin-icon {
-  width: 15px;
-  height: 15px;
-  color: var(--accent-pin);
-}
-
-.pin-toggle-desc {
-  font-size: 11.5px;
   color: var(--text-muted);
+}
+
+.repeat-num-input {
+  width: 58px;
+  padding: 4px 7px;
+  text-align: center;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.repeat-num-input:focus {
+  border-color: var(--accent-green);
+}
+
+/* Tekrarlı Görev Silme Onayı */
+.repeat-delete-bar {
+  padding: 8px 10px;
+  background-color: rgba(217, 83, 79, 0.1);
+  border: 1px solid rgba(217, 83, 79, 0.35);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.repeat-delete-text {
+  font-size: 12px;
+  color: #f4a4a1;
+}
+
+.repeat-delete-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Ayarlar > Kategori Yöneticisi */
+.cat-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cat-manage-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.cat-color-input {
+  width: 30px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background-color: var(--bg-input);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cat-color-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.cat-color-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+
+.cat-delete-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.cat-delete-btn:hover {
+  background-color: rgba(217, 83, 79, 0.18);
+  color: #f07b77;
 }
 
 .toggle-switch {
