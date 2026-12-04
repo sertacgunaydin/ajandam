@@ -66,9 +66,9 @@
         </div>
       </div>
 
-      <div class="header-center" aria-hidden="true">
+      <button id="btn-logo-focus-today" class="header-center header-logo-btn" type="button" aria-label="Bugüne odaklan" title="Bugünü tam ekran aç / Kapat">
         <img src="./icons/bjk-logo.png" alt="Beşiktaş" class="header-logo" />
-      </div>
+      </button>
 
       <div class="header-right">
         <button id="btn-monthly-plan" class="monthly-plan-btn" type="button">Aylık Plan</button>
@@ -142,6 +142,43 @@
         </div>
         <div id="monthly-task-body" class="day-card-body monthly-task-body" data-action="add-monthly">
           <!-- Aylık görevler buraya gelir -->
+        </div>
+      </div>
+
+      <div class="monthly-section card-surface">
+        <div class="day-card-header">
+          <span class="day-name">Önemli Günler &amp; Geri Sayım</span>
+          <button id="btn-toggle-countdown-form" class="subtle-action-btn" type="button">+ Ekle</button>
+        </div>
+        <div class="monthly-card-inner">
+          <form id="countdown-form" class="countdown-form hidden">
+            <input id="countdown-title-input" class="text-input" type="text" maxlength="60" placeholder="Örn: KDV son gün, teslimat..." required />
+            <div class="countdown-form-row">
+              <input id="countdown-date-input" class="text-input countdown-date-input" type="date" required />
+              <button class="btn btn-primary btn-sm" type="submit">Ekle</button>
+            </div>
+          </form>
+          <div id="monthly-countdowns-list" class="countdowns-list">
+            <!-- Geri sayımlar JS ile doldurulur -->
+          </div>
+        </div>
+      </div>
+
+      <div class="monthly-section card-surface">
+        <div class="day-card-header">
+          <span class="day-name">Aylık Rapor</span>
+          <span id="monthly-report-pct" class="day-date">%0 tamamlandı</span>
+        </div>
+        <div class="monthly-card-inner">
+          <div id="monthly-report-summary" class="report-summary-grid">
+            <!-- Toplam / Tamamlanan / Bekleyen kartları -->
+          </div>
+          <div class="report-progress-bar">
+            <div id="monthly-report-bar-fill" class="report-progress-fill"></div>
+          </div>
+          <div id="monthly-report-categories" class="report-categories-list">
+            <!-- Kategori dağılımı JS ile doldurulur -->
+          </div>
         </div>
       </div>
 
@@ -373,7 +410,34 @@
           </div>
         </details>
 
-        <!-- 2. Google Takvim Senkronizasyonu -->
+        <!-- 2. Görünüm & Yazı Boyutu -->
+        <details class="settings-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">Yazı Boyutu</span>
+            <span class="accordion-right">
+              <span id="font-size-badge" class="status-pill">13px</span>
+              <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+          </summary>
+          <div class="accordion-content">
+            <p class="settings-note">
+              Görev metinlerinin boyutunu piksel (px) cinsinden istediğin gibi ayarla (10px – 22px).
+            </p>
+            <div class="font-size-controls">
+              <button id="btn-font-dec" class="btn btn-secondary btn-sm" type="button" aria-label="Yazı boyutunu küçült">−</button>
+              <div class="font-size-input-wrap">
+                <input id="font-size-input" class="repeat-num-input" type="number" min="10" max="22" step="1" value="13" />
+                <span class="font-size-unit">px</span>
+              </div>
+              <button id="btn-font-inc" class="btn btn-secondary btn-sm" type="button" aria-label="Yazı boyutunu büyüt">+</button>
+              <button id="btn-font-reset" class="btn btn-ghost btn-sm" type="button">Varsayılan</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- 3. Google Takvim Senkronizasyonu -->
         <details class="settings-accordion">
           <summary class="accordion-summary">
             <span class="accordion-title gcal-heading">
@@ -483,8 +547,11 @@
     </div>
   </div>
 
-  <!-- Bildirim / Durum Toast -->
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <!-- Bildirim / Durum Toast (Geri Al Destekli) -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-message" class="toast-message"></span>
+    <button id="toast-action-btn" class="toast-action-btn hidden" type="button">Geri Al</button>
+  </div>
 
   <script type="module" src="./app.js"></script>
 </body>

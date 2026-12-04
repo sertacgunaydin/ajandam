@@ -26,10 +26,22 @@ function createEmptyState() {
     version: 1,
     updatedAt: 0,
     categories: cloneDefaultCategories(),
+    countdowns: [],    // [ { id, title, dateKey } ]
     weeklyTasks: {},   // { "YYYY-MM-DD": [ { id, text, completed, pinned, categoryId, recurrence, recurrenceGroupId, gcalEventId, createdAt, updatedAt } ] }
     monthlyTasks: {},  // { "YYYY-MM": [ { id, text, completed, pinned, categoryId, createdAt, updatedAt } ] }
     monthlyNotes: {}   // { "YYYY-MM": "not metni" }
   };
+}
+
+function normalizeCountdowns(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((c) => c && typeof c === 'object' && typeof c.title === 'string' && c.title.trim() && /^\d{4}-\d{2}-\d{2}$/.test(c.dateKey || ''))
+    .map((c) => ({
+      id: String(c.id || `cd_${Math.random().toString(36).slice(2, 7)}`),
+      title: c.title.trim().slice(0, 60),
+      dateKey: c.dateKey
+    }));
 }
 
 function normalizeCategories(rawCats) {
@@ -50,6 +62,7 @@ function normalizeState(raw) {
     version: 1,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
     categories: normalizeCategories(raw.categories),
+    countdowns: normalizeCountdowns(raw.countdowns),
     weeklyTasks: raw.weeklyTasks && typeof raw.weeklyTasks === 'object' ? raw.weeklyTasks : {},
     monthlyTasks: raw.monthlyTasks && typeof raw.monthlyTasks === 'object' ? raw.monthlyTasks : {},
     monthlyNotes: raw.monthlyNotes && typeof raw.monthlyNotes === 'object' ? raw.monthlyNotes : {}

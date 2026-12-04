@@ -98,6 +98,7 @@ const el = {
   btnPrevWeek: document.getElementById('btn-prev-week'),
   btnNextWeek: document.getElementById('btn-next-week'),
   btnTodayPill: document.getElementById('btn-today-pill'),
+  btnLogoFocusToday: document.getElementById('btn-logo-focus-today'),
   btnMonthlyPlan: document.getElementById('btn-monthly-plan'),
   btnMenu: document.getElementById('btn-menu'),
   syncDot: document.getElementById('sync-dot'),
@@ -118,6 +119,15 @@ const el = {
   monthlyPlanLabel: document.getElementById('monthly-plan-label'),
   btnAddMonthlyTask: document.getElementById('btn-add-monthly-task'),
   monthlyTaskBody: document.getElementById('monthly-task-body'),
+  btnToggleCountdownForm: document.getElementById('btn-toggle-countdown-form'),
+  countdownForm: document.getElementById('countdown-form'),
+  countdownTitleInput: document.getElementById('countdown-title-input'),
+  countdownDateInput: document.getElementById('countdown-date-input'),
+  monthlyCountdownsList: document.getElementById('monthly-countdowns-list'),
+  monthlyReportPct: document.getElementById('monthly-report-pct'),
+  monthlyReportSummary: document.getElementById('monthly-report-summary'),
+  monthlyReportBarFill: document.getElementById('monthly-report-bar-fill'),
+  monthlyReportCategories: document.getElementById('monthly-report-categories'),
   monthlyNotesInput: document.getElementById('monthly-notes-input'),
   monthlyNoteStatus: document.getElementById('monthly-note-status'),
 
@@ -169,6 +179,11 @@ const el = {
   newCatColor: document.getElementById('new-cat-color'),
   newCatName: document.getElementById('new-cat-name'),
   btnAddCategory: document.getElementById('btn-add-category'),
+  fontSizeBadge: document.getElementById('font-size-badge'),
+  btnFontDec: document.getElementById('btn-font-dec'),
+  fontSizeInput: document.getElementById('font-size-input'),
+  btnFontInc: document.getElementById('btn-font-inc'),
+  btnFontReset: document.getElementById('btn-font-reset'),
   gcalStatusBadge: document.getElementById('gcal-status-badge'),
   gcalStatusDesc: document.getElementById('gcal-status-desc'),
   gcalClientIdInput: document.getElementById('gcal-client-id-input'),
@@ -190,11 +205,17 @@ const el = {
   inputImportJson: document.getElementById('input-import-json'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
 
-  toast: document.getElementById('toast')
+  toast: document.getElementById('toast'),
+  toastMessage: document.getElementById('toast-message'),
+  toastActionBtn: document.getElementById('toast-action-btn')
 };
+
+const FONT_SIZE_STORAGE = 'ajandam_font_size_v1';
+const DEFAULT_FONT_SIZE = 13;
 
 const today = new Date();
 let activeWeekMonday = getMondayOfWeek(today);
+let focusedDayKey = null; // Tıklanan gün tam ekran odak modu ("YYYY-MM-DD" | null)
 let calendarCursor = { year: today.getFullYear(), month: today.getMonth() };
 let monthlyCursor = { year: today.getFullYear(), month: today.getMonth() };
 
@@ -205,7 +226,9 @@ let isDraggingTask = false;
 let suppressNextTaskClick = false;
 let deferredInstallPrompt = null;
 let toastTimer = null;
+let toastActionHandler = null;
 let noteSaveTimer = null;
+let lastAutoSyncAt = 0;
 
 const notifier = new PinNotificationManager();
 
@@ -229,12 +252,50 @@ const storage = new AgendaStorage({
    Toast & Yardımcı UI Fonksiyonları
    ========================================================================== */
 
-function showToast(message, duration = 2400) {
-  el.toast.textContent = message;
+function applyFontSize(px, { save = true } = {}) {
+  const num = Math.max(10, Math.min(22, Math.round(Number(px) || DEFAULT_FONT_SIZE)));
+  document.documentElement.style.setProperty('--task-font-size', `${num}px`);
+  if (el.fontSizeInput) el.fontSizeInput.value = String(num);
+  if (el.fontSizeBadge) el.fontSizeBadge.textContent = `${num}px`;
+  if (save) {
+    try {
+      localStorage.setItem(FONT_SIZE_STORAGE, String(num));
+    } catch {
+      // ignore
+    }
+  }
+  return num;
+}
+
+function loadSavedFontSize() {
+  try {
+    const raw = localStorage.getItem(FONT_SIZE_STORAGE);
+    if (raw) return applyFontSize(parseInt(raw, 10), { save: false });
+  } catch {
+    // ignore
+  }
+  return applyFontSize(DEFAULT_FONT_SIZE, { save: false });
+}
+
+function showToast(message, duration = 2400, { actionLabel = null, onAction = null } = {}) {
+  el.toastMessage.textContent = message;
+  toastActionHandler = typeof onAction === 'function' ? onAction : null;
+
+  if (actionLabel && toastActionHandler) {
+    el.toastActionBtn.textContent = actionLabel;
+    el.toastActionBtn.classList.remove('hidden');
+    el.toast.classList.add('has-action');
+  } else {
+    el.toastActionBtn.classList.add('hidden');
+    el.toast.classList.remove('has-action');
+  }
+
   el.toast.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.toast.classList.add('hidden');
+    el.toast.classList.remove('has-action');
+    toastActionHandler = null;
   }, duration);
 }
 
@@ -276,7 +337,15 @@ function updateGcalStatusUI(status) {
 let isSyncingNow = false;
 
 async function syncWeeklyTaskToGcal(dateKey, taskId) {
-  if (!gcal.isConnected() || !gcal.autoSync) return;
+  if (!gcal.autoSync) return;
+  if (!gcal.isConnected()) {
+    if (gcal.hasConnectedBefore()) {
+      const fresh = await gcal.ensureTokenFresh();
+      if (!fresh.ok) return;
+    } else {
+      return;
+    }
+  }
   const list = [...getTasksList('weekly', dateKey)];
   const idx = list.findIndex((t) => t.id === taskId);
   if (idx === -1) return;
@@ -492,6 +561,23 @@ async function performTwoWayGcalSync({ allowInteractiveConnect = true, quietIfNo
       el.btnGcalSyncAll.textContent = 'Şimdi Senkronize Et';
     }
   }
+}
+
+async function backgroundAutoSync() {
+  if (isSyncingNow || !gcal.isConfigured()) return;
+  const now = Date.now();
+  if (now - lastAutoSyncAt < 25000) return;
+
+  if (!gcal.isConnected()) {
+    if (!gcal.hasConnectedBefore()) return;
+    const fresh = await gcal.ensureTokenFresh();
+    if (!fresh.ok) return;
+  } else if (gcal.isExpiringSoon()) {
+    await gcal.ensureTokenFresh();
+  }
+
+  lastAutoSyncAt = Date.now();
+  await performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: true });
 }
 
 async function performManualRefreshSync() {
@@ -754,6 +840,14 @@ function renderWeek(animationClass = '') {
   el.weekGrid.innerHTML = '';
   el.weekGrid.classList.remove('slide-left', 'slide-right');
 
+  // Odak modundaki gün aktif haftada değilse odak modunu temizle
+  const weekStartKey = formatDateKey(activeWeekMonday);
+  const weekEndKey = formatDateKey(addDays(activeWeekMonday, 6));
+  if (focusedDayKey && (focusedDayKey < weekStartKey || focusedDayKey > weekEndKey)) {
+    focusedDayKey = null;
+  }
+  el.weekGrid.classList.toggle('focus-mode', Boolean(focusedDayKey));
+
   if (animationClass) {
     // Reflow tetikle
     void el.weekGrid.offsetWidth;
@@ -768,6 +862,7 @@ function renderWeek(animationClass = '') {
     const dateKey = formatDateKey(date);
     const isToday = dateKey === todayKey;
     const isSunday = i === 6;
+    const isFocused = focusedDayKey === dateKey;
     const tasks = getTasksList('weekly', dateKey);
 
     weekTotalTasks += tasks.length;
@@ -776,14 +871,26 @@ function renderWeek(animationClass = '') {
     }
 
     const card = document.createElement('article');
-    card.className = `day-card${isSunday ? ' day-sunday' : ''}${isToday ? ' is-today' : ''}`;
+    card.className = `day-card${isSunday ? ' day-sunday' : ''}${isToday ? ' is-today' : ''}${isFocused ? ' is-focused' : ''}`;
     card.dataset.dateKey = dateKey;
 
     const header = document.createElement('div');
-    header.className = 'day-card-header';
+    header.className = 'day-card-header is-focusable';
+    header.title = isFocused ? 'Haftalık görünüme dönmek için tıkla' : 'Bu günü tam ekran açmak için tıkla';
+    header.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFocusDay(dateKey);
+    });
 
     const titleGroup = document.createElement('div');
     titleGroup.className = 'day-title-group';
+
+    if (isFocused) {
+      const backChip = document.createElement('span');
+      backChip.className = 'focus-back-chip';
+      backChip.textContent = '← Hafta';
+      titleGroup.appendChild(backChip);
+    }
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'day-name';
@@ -880,6 +987,188 @@ function renderMonthlyPlan() {
     el.monthlyNotesInput.value = notes;
   }
   el.monthlyNoteStatus.textContent = 'Otomatik kaydedilir';
+
+  renderMonthlyCountdowns();
+  renderMonthlyReport();
+}
+
+function getCountdowns() {
+  const state = storage.getState();
+  if (!Array.isArray(state.countdowns)) state.countdowns = [];
+  return state.countdowns;
+}
+
+function renderMonthlyCountdowns() {
+  const list = [...getCountdowns()].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  el.monthlyCountdownsList.innerHTML = '';
+
+  if (list.length === 0) {
+    el.monthlyCountdownsList.innerHTML = '<p class="empty-hint">Önemli gün eklemek için "+ Ekle" butonuna bas.</p>';
+    return;
+  }
+
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
+  for (const cd of list) {
+    const targetDate = parseDateKey(cd.dateKey);
+    const diffDays = Math.round((targetDate.getTime() - todayMidnight) / 86400000);
+
+    let badgeText = '';
+    let badgeClass = 'countdown-pill';
+    if (diffDays === 0) {
+      badgeText = 'Bugün!';
+      badgeClass += ' urgent';
+    } else if (diffDays > 0) {
+      badgeText = `${diffDays} gün kaldı`;
+      if (diffDays <= 3) badgeClass += ' urgent';
+    } else {
+      badgeText = `${Math.abs(diffDays)} gün geçti`;
+      badgeClass += ' past';
+    }
+
+    const row = document.createElement('div');
+    row.className = 'countdown-item';
+
+    const meta = document.createElement('div');
+    meta.className = 'countdown-meta';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'countdown-title';
+    titleEl.textContent = cd.title;
+
+    const dateEl = document.createElement('span');
+    dateEl.className = 'countdown-date';
+    dateEl.textContent = formatFullTurkishDate(targetDate);
+
+    meta.appendChild(titleEl);
+    meta.appendChild(dateEl);
+
+    const right = document.createElement('div');
+    right.className = 'countdown-right';
+
+    const pill = document.createElement('span');
+    pill.className = badgeClass;
+    pill.textContent = badgeText;
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'cat-delete-btn';
+    delBtn.title = 'Geri sayımı sil';
+    delBtn.setAttribute('aria-label', `${cd.title} geri sayımını sil`);
+    delBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    `;
+    delBtn.addEventListener('click', () => {
+      const removed = { ...cd };
+      const state = storage.getState();
+      state.countdowns = getCountdowns().filter((item) => item.id !== cd.id);
+      storage.commit();
+      renderMonthlyCountdowns();
+      showToast('Önemli gün silindi', 4800, {
+        actionLabel: 'Geri Al',
+        onAction: () => {
+          storage.getState().countdowns.push(removed);
+          storage.commit();
+          renderMonthlyCountdowns();
+          showToast('Geri alındı');
+        }
+      });
+    });
+
+    right.appendChild(pill);
+    right.appendChild(delBtn);
+
+    row.appendChild(meta);
+    row.appendChild(right);
+    el.monthlyCountdownsList.appendChild(row);
+  }
+}
+
+function renderMonthlyReport() {
+  const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
+  const prefix = `${monthKey}-`;
+  const state = storage.getState();
+
+  const allTasks = [];
+  for (const [dk, list] of Object.entries(state.weeklyTasks || {})) {
+    if (!dk.startsWith(prefix) || !Array.isArray(list)) continue;
+    for (const t of list) allTasks.push(t);
+  }
+  for (const t of state.monthlyTasks?.[monthKey] || []) {
+    allTasks.push(t);
+  }
+
+  const total = allTasks.length;
+  const done = allTasks.filter((t) => t.completed).length;
+  const pending = total - done;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  el.monthlyReportPct.textContent = `%${pct} tamamlandı`;
+  el.monthlyReportBarFill.style.width = `${pct}%`;
+
+  el.monthlyReportSummary.innerHTML = `
+    <div class="report-stat-box">
+      <span class="report-stat-val">${total}</span>
+      <span class="report-stat-lbl">Toplam</span>
+    </div>
+    <div class="report-stat-box">
+      <span class="report-stat-val done">${done}</span>
+      <span class="report-stat-lbl">Tamamlanan</span>
+    </div>
+    <div class="report-stat-box">
+      <span class="report-stat-val pending">${pending}</span>
+      <span class="report-stat-lbl">Bekleyen</span>
+    </div>
+  `;
+
+  el.monthlyReportCategories.innerHTML = '';
+  if (total === 0) {
+    el.monthlyReportCategories.innerHTML = '<p class="empty-hint">Bu ay için henüz görev kaydı yok.</p>';
+    return;
+  }
+
+  // Kategori dağılımını hesapla
+  const catStats = new Map();
+  for (const t of allTasks) {
+    const cat = getCategoryById(t.categoryId);
+    const key = cat ? cat.id : '__none__';
+    if (!catStats.has(key)) {
+      catStats.set(key, {
+        name: cat ? cat.name : 'Kategorisiz',
+        color: cat ? cat.color : '#737780',
+        total: 0,
+        done: 0
+      });
+    }
+    const entry = catStats.get(key);
+    entry.total++;
+    if (t.completed) entry.done++;
+  }
+
+  const sorted = Array.from(catStats.values()).sort((a, b) => b.total - a.total);
+  for (const s of sorted) {
+    const sharePct = Math.round((s.total / total) * 100);
+    const row = document.createElement('div');
+    row.className = 'report-cat-row';
+    row.style.setProperty('--cat-color', s.color);
+    row.innerHTML = `
+      <div class="report-cat-head">
+        <span class="report-cat-name">
+          <span class="cat-pill-dot"></span>
+          <span>${escapeHtml(s.name)}</span>
+        </span>
+        <span class="report-cat-count">${s.done}/${s.total} (%${sharePct})</span>
+      </div>
+      <div class="report-cat-bar">
+        <div class="report-cat-bar-fill" style="width: ${sharePct}%"></div>
+      </div>
+    `;
+    el.monthlyReportCategories.appendChild(row);
+  }
 }
 
 /* ==========================================================================
@@ -1211,30 +1500,59 @@ async function saveTaskFromModal() {
   }
 }
 
+function restoreDeletedTasks(deletedEntries) {
+  if (!Array.isArray(deletedEntries) || deletedEntries.length === 0) return;
+
+  for (const entry of deletedEntries) {
+    const restored = { ...entry.task, gcalEventId: null, updatedAt: Date.now() };
+    const list = [...getTasksList(entry.scope, entry.dateKey)];
+    const insertAt = Math.max(0, Math.min(list.length, entry.index));
+    list.splice(insertAt, 0, restored);
+    setTasksList(entry.scope, entry.dateKey, list);
+
+    if (entry.scope === 'weekly') {
+      syncWeeklyTaskToGcal(entry.dateKey, restored.id);
+    }
+    if (restored.pinned && !restored.completed) {
+      notifier.pinTask({
+        task: restored,
+        scope: entry.scope,
+        dateKey: entry.dateKey,
+        label: getNotificationLabel(entry.scope, entry.dateKey)
+      });
+    }
+  }
+
+  renderAll();
+  showToast(deletedEntries.length > 1 ? `${deletedEntries.length} görev geri alındı` : 'Görev geri alındı');
+}
+
 function executeDeleteTask({ deleteFutureSeries = false } = {}) {
   if (!editingContext || !editingContext.taskId) return;
   const { scope, dateKey, taskId } = editingContext;
-  const existing = getTasksList(scope, dateKey).find((t) => t.id === taskId);
-  if (!existing) return;
+  const origList = getTasksList(scope, dateKey);
+  const existingIdx = origList.findIndex((t) => t.id === taskId);
+  if (existingIdx === -1) return;
+  const existing = origList[existingIdx];
 
   if (deleteFutureSeries && scope === 'weekly' && existing.recurrenceGroupId) {
     const groupId = existing.recurrenceGroupId;
     const state = storage.getState();
     const gcalToDelete = [];
-    let removedCount = 0;
+    const deletedSnapshot = [];
 
     for (const [dk, list] of Object.entries(state.weeklyTasks || {})) {
       if (!Array.isArray(list) || dk < dateKey) continue;
       const kept = [];
-      for (const t of list) {
+      list.forEach((t, idx) => {
         if (t.recurrenceGroupId === groupId) {
-          removedCount++;
+          deletedSnapshot.push({ scope: 'weekly', dateKey: dk, index: idx, task: { ...t } });
           if (t.pinned) notifier.unpinTask(t.id);
           if (t.gcalEventId) gcalToDelete.push(t.gcalEventId);
         } else {
           kept.push(t);
         }
-      }
+      });
       if (kept.length === 0) delete state.weeklyTasks[dk];
       else state.weeklyTasks[dk] = kept;
     }
@@ -1242,20 +1560,27 @@ function executeDeleteTask({ deleteFutureSeries = false } = {}) {
     storage.commit();
     closeTaskModal();
     renderAll();
-    showToast(`${removedCount} tekrarlı görev silindi`);
+    showToast(`${deletedSnapshot.length} tekrarlı görev silindi`, 5000, {
+      actionLabel: 'Geri Al',
+      onAction: () => restoreDeletedTasks(deletedSnapshot)
+    });
 
     gcalToDelete.forEach((evId) => gcal.deleteWeeklyTaskEvent(evId));
     return;
   }
 
+  const deletedSnapshot = [{ scope, dateKey, index: existingIdx, task: { ...existing } }];
   const wasPinned = Boolean(existing.pinned);
   const gcalEventId = existing.gcalEventId || null;
-  const list = getTasksList(scope, dateKey).filter((t) => t.id !== taskId);
+  const list = origList.filter((t) => t.id !== taskId);
 
   setTasksList(scope, dateKey, list);
   closeTaskModal();
   renderAll();
-  showToast('Görev silindi');
+  showToast('Görev silindi', 5000, {
+    actionLabel: 'Geri Al',
+    onAction: () => restoreDeletedTasks(deletedSnapshot)
+  });
 
   if (wasPinned) {
     notifier.unpinTask(taskId);
@@ -1776,12 +2101,50 @@ function renderPinnedSection() {
    Hafta Değiştirme & Dokunmatik Swipe
    ========================================================================== */
 
+function toggleFocusDay(dateKey) {
+  if (focusedDayKey === dateKey) {
+    focusedDayKey = null;
+  } else {
+    focusedDayKey = dateKey;
+    activeWeekMonday = getMondayOfWeek(parseDateKey(dateKey));
+  }
+  renderWeek();
+}
+
+function toggleFocusToday() {
+  const todayKey = formatDateKey(new Date());
+  if (!el.monthlyView.classList.contains('hidden')) {
+    closeMonthlyPlan();
+  }
+  if (focusedDayKey === todayKey) {
+    focusedDayKey = null;
+    renderWeek();
+  } else {
+    activeWeekMonday = getMondayOfWeek(new Date());
+    focusedDayKey = todayKey;
+    renderWeek();
+  }
+}
+
+function changeFocusedDay(deltaDays) {
+  if (!focusedDayKey) return;
+  const nextDate = addDays(parseDateKey(focusedDayKey), deltaDays);
+  focusedDayKey = formatDateKey(nextDate);
+  activeWeekMonday = getMondayOfWeek(nextDate);
+  renderWeek(deltaDays > 0 ? 'slide-left' : 'slide-right');
+}
+
 function changeWeek(deltaWeeks) {
+  if (focusedDayKey) {
+    changeFocusedDay(deltaWeeks);
+    return;
+  }
   activeWeekMonday = addDays(activeWeekMonday, deltaWeeks * 7);
   renderWeek(deltaWeeks > 0 ? 'slide-left' : 'slide-right');
 }
 
 function goToToday() {
+  focusedDayKey = null;
   activeWeekMonday = getMondayOfWeek(new Date());
   renderWeek();
   flashDayCard(formatDateKey(new Date()));
@@ -2250,8 +2613,19 @@ function bindEvents() {
   el.btnPrevWeek.addEventListener('click', () => changeWeek(-1));
   el.btnNextWeek.addEventListener('click', () => changeWeek(1));
   el.btnTodayPill.addEventListener('click', goToToday);
+  el.btnLogoFocusToday.addEventListener('click', toggleFocusToday);
   el.btnMonthlyPlan.addEventListener('click', openMonthlyPlan);
   el.btnMenu.addEventListener('click', openSettingsModal);
+
+  // Toast Geri Al (Undo) Butonu
+  el.toastActionBtn.addEventListener('click', () => {
+    const fn = toastActionHandler;
+    toastActionHandler = null;
+    clearTimeout(toastTimer);
+    el.toast.classList.add('hidden');
+    el.toast.classList.remove('has-action');
+    if (typeof fn === 'function') fn();
+  });
 
   // Aylık Plan Drawer
   el.btnCloseMonthly.addEventListener('click', closeMonthlyPlan);
@@ -2272,6 +2646,33 @@ function bindEvents() {
   el.monthlyTaskBody.addEventListener('click', () => {
     const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
     openTaskModal({ scope: 'monthly', dateKey: monthKey, taskId: null });
+  });
+  el.btnToggleCountdownForm.addEventListener('click', () => {
+    const isHidden = el.countdownForm.classList.toggle('hidden');
+    if (!isHidden) {
+      if (!el.countdownDateInput.value) {
+        el.countdownDateInput.value = formatDateKey(addDays(new Date(), 7));
+      }
+      el.countdownTitleInput.focus();
+    }
+  });
+  el.countdownForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = el.countdownTitleInput.value.trim();
+    const dateKey = el.countdownDateInput.value;
+    if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    const state = storage.getState();
+    if (!Array.isArray(state.countdowns)) state.countdowns = [];
+    state.countdowns.push({
+      id: generateId('cd'),
+      title: title.slice(0, 60),
+      dateKey
+    });
+    storage.commit();
+    el.countdownTitleInput.value = '';
+    el.countdownForm.classList.add('hidden');
+    renderMonthlyCountdowns();
+    showToast('Önemli gün eklendi');
   });
   el.monthlyNotesInput.addEventListener('input', () => {
     const monthKey = formatMonthKey(monthlyCursor.year, monthlyCursor.month);
@@ -2375,6 +2776,29 @@ function bindEvents() {
     }
   });
 
+  // Yazı Boyutu (px) Ayarları
+  el.btnFontDec.addEventListener('click', () => {
+    const cur = parseInt(el.fontSizeInput.value, 10) || DEFAULT_FONT_SIZE;
+    applyFontSize(cur - 1);
+  });
+  el.btnFontInc.addEventListener('click', () => {
+    const cur = parseInt(el.fontSizeInput.value, 10) || DEFAULT_FONT_SIZE;
+    applyFontSize(cur + 1);
+  });
+  el.fontSizeInput.addEventListener('change', () => {
+    applyFontSize(parseInt(el.fontSizeInput.value, 10));
+  });
+  el.fontSizeInput.addEventListener('input', () => {
+    const val = parseInt(el.fontSizeInput.value, 10);
+    if (!Number.isNaN(val) && val >= 10 && val <= 22) {
+      applyFontSize(val);
+    }
+  });
+  el.btnFontReset.addEventListener('click', () => {
+    applyFontSize(DEFAULT_FONT_SIZE);
+    showToast(`Yazı boyutu varsayılana (${DEFAULT_FONT_SIZE}px) döndü`);
+  });
+
   // Google Takvim Kontrolleri
   el.btnSaveGcalClient.addEventListener('click', () => {
     const valid = gcal.setClientId(el.gcalClientIdInput.value);
@@ -2464,6 +2888,10 @@ function bindEvents() {
       else if (!el.searchOverlay.classList.contains('hidden')) closeSearchOverlay();
       else if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
       else if (!el.monthlyView.classList.contains('hidden')) closeMonthlyPlan();
+      else if (focusedDayKey) {
+        focusedDayKey = null;
+        renderWeek();
+      }
       return;
     }
 
@@ -2492,6 +2920,21 @@ function bindEvents() {
     el.btnInstallPwa.classList.remove('hidden');
   });
 
+  // Çoklu cihaz (Telefon <-> PC) otomatik senkronizasyon: uygulamaya dönünce ve 90 sn'de bir
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      backgroundAutoSync();
+    }
+  });
+  window.addEventListener('focus', () => {
+    backgroundAutoSync();
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && gcal.isConnected()) {
+      backgroundAutoSync();
+    }
+  }, 90000);
+
   setupSwipeNavigation();
   setupTaskDragAndDrop();
 }
@@ -2517,15 +2960,14 @@ async function registerServiceWorker() {
 }
 
 async function init() {
+  loadSavedFontSize();
   bindEvents();
   updateGcalStatusUI(gcal.getStatus());
   renderAll();
   processPendingUrlNotifAction();
   await registerServiceWorker();
   await storage.initCloudSync();
-  if (gcal.isConnected()) {
-    performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: true });
-  }
+  backgroundAutoSync();
 }
 
 init();

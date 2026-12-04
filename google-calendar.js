@@ -3,7 +3,7 @@ import { GOOGLE_CALENDAR_CONFIG, isGoogleClientIdValid } from './google-calendar
 const CLIENT_ID_STORAGE = 'ajandam_gcal_client_id_v1';
 const AUTOSYNC_STORAGE = 'ajandam_gcal_autosync_v1';
 const WAS_CONNECTED_STORAGE = 'ajandam_gcal_was_connected_v1';
-const TOKEN_SESSION_STORAGE = 'ajandam_gcal_token_v1';
+const TOKEN_STORAGE = 'ajandam_gcal_token_v1';
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
@@ -115,20 +115,27 @@ export class GoogleCalendarSync {
     return Boolean(this.accessToken && Date.now() < this.tokenExpiresAt - 15000);
   }
 
+  isExpiringSoon() {
+    return Boolean(this.accessToken && Date.now() >= this.tokenExpiresAt - 5 * 60 * 1000);
+  }
+
   hasConnectedBefore() {
     return this.wasConnected;
   }
 
   restoreSessionToken() {
     try {
-      const raw = sessionStorage.getItem(TOKEN_SESSION_STORAGE);
+      // localStorage kullan: Android PWA arka plana gidince oturum silinmesin
+      const raw = localStorage.getItem(TOKEN_STORAGE) || sessionStorage.getItem(TOKEN_STORAGE);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed.accessToken && parsed.expiresAt && Date.now() < parsed.expiresAt - 15000) {
         this.accessToken = parsed.accessToken;
         this.tokenExpiresAt = parsed.expiresAt;
+        localStorage.setItem(TOKEN_STORAGE, raw);
       } else {
-        sessionStorage.removeItem(TOKEN_SESSION_STORAGE);
+        localStorage.removeItem(TOKEN_STORAGE);
+        sessionStorage.removeItem(TOKEN_STORAGE);
       }
     } catch {
       // ignore
@@ -141,13 +148,11 @@ export class GoogleCalendarSync {
     this.wasConnected = true;
     localStorage.setItem(WAS_CONNECTED_STORAGE, 'true');
     try {
-      sessionStorage.setItem(
-        TOKEN_SESSION_STORAGE,
-        JSON.stringify({
-          accessToken: this.accessToken,
-          expiresAt: this.tokenExpiresAt
-        })
-      );
+      const payload = JSON.stringify({
+        accessToken: this.accessToken,
+        expiresAt: this.tokenExpiresAt
+      });
+      localStorage.setItem(TOKEN_STORAGE, payload);
     } catch {
       // ignore
     }
@@ -161,10 +166,21 @@ export class GoogleCalendarSync {
       localStorage.removeItem(WAS_CONNECTED_STORAGE);
     }
     try {
-      sessionStorage.removeItem(TOKEN_SESSION_STORAGE);
+      localStorage.removeItem(TOKEN_STORAGE);
+      sessionStorage.removeItem(TOKEN_STORAGE);
     } catch {
       // ignore
     }
+  }
+
+  async ensureTokenFresh() {
+    if (this.isConnected() && !this.isExpiringSoon()) {
+      return { ok: true };
+    }
+    if (!this.isConfigured() || !this.wasConnected) {
+      return { ok: false };
+    }
+    return this.connect({ silent: true });
   }
 
   getStatus() {
@@ -295,15 +311,8 @@ export class GoogleCalendarSync {
   }
 
   disconnect() {
-    const token = this.accessToken;
+    // Yalnızca bu cihazdaki yerel oturumu temizle; diğer cihazlardaki Google iznini iptal etme!
     this.clearSessionToken({ forgetDevice: true });
-    if (token && window.google?.accounts?.oauth2?.revoke) {
-      try {
-        window.google.accounts.oauth2.revoke(token, () => {});
-      } catch {
-        // ignore
-      }
-    }
     this.emitStatus();
   }
 
