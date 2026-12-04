@@ -804,6 +804,54 @@ button {
   color: var(--text-muted);
 }
 
+.modal-date-btn {
+  margin-top: 4px;
+  padding: 3px 7px 3px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #cfd3da;
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid #3c4048;
+  border-radius: var(--radius);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.modal-date-btn:hover:not(:disabled) {
+  background-color: rgba(124, 179, 66, 0.14);
+  border-color: var(--accent-green);
+  color: #ffffff;
+}
+
+.modal-date-btn:disabled {
+  padding: 0;
+  margin-top: 2px;
+  background: none;
+  border-color: transparent;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.modal-date-btn:disabled .modal-date-icon,
+.modal-date-btn:disabled .modal-date-chevron {
+  display: none;
+}
+
+.modal-date-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--accent-green);
+  flex-shrink: 0;
+}
+
+.modal-date-chevron {
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
 /* Görev Modal Formu */
 .task-form {
   padding: 14px;
@@ -1141,6 +1189,10 @@ a.btn {
    Aylık Takvim Seçici Modalı
    ========================================================================== */
 
+#calendar-modal {
+  z-index: 75;
+}
+
 .calendar-nav {
   display: flex;
   align-items: center;
@@ -1194,6 +1246,16 @@ a.btn {
   border: 1px solid var(--accent-green);
   color: #ffffff;
   font-weight: 700;
+}
+
+.cal-day-cell.is-selected {
+  background-color: var(--accent-green);
+  color: #101210;
+  font-weight: 700;
+}
+
+.cal-day-cell.is-selected .cal-day-dot {
+  background-color: #101210;
 }
 
 .cal-day-dot {

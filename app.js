@@ -137,6 +137,7 @@ const el = {
   // Görev Modalı
   taskModal: document.getElementById('task-modal'),
   taskModalTitle: document.getElementById('task-modal-title'),
+  btnTaskDatePicker: document.getElementById('btn-task-date-picker'),
   taskModalSubtitle: document.getElementById('task-modal-subtitle'),
   btnCloseTask: document.getElementById('btn-close-task'),
   taskForm: document.getElementById('task-form'),
@@ -178,7 +179,9 @@ let activeWeekMonday = getMondayOfWeek(today);
 let calendarCursor = { year: today.getFullYear(), month: today.getMonth() };
 let monthlyCursor = { year: today.getFullYear(), month: today.getMonth() };
 
-let editingContext = null; // { scope: 'weekly'|'monthly', dateKey, taskId|null }
+let editingContext = null; // { scope: 'weekly'|'monthly', dateKey, targetDateKey, taskId|null }
+let calendarMode = 'navigate'; // 'navigate' | 'pick-task-date'
+let calendarSelectedKey = null;
 let deferredInstallPrompt = null;
 let toastTimer = null;
 let noteSaveTimer = null;
@@ -759,13 +762,17 @@ function updateGcalTemplateLink() {
     el.btnOpenGcalTemplate.classList.add('hidden');
     return;
   }
-  el.btnOpenGcalTemplate.href = buildGoogleCalendarTemplateUrl(text, editingContext.dateKey);
+  const activeDateKey = editingContext.targetDateKey || editingContext.dateKey;
+  el.btnOpenGcalTemplate.href = buildGoogleCalendarTemplateUrl(text, activeDateKey);
   el.btnOpenGcalTemplate.classList.remove('hidden');
 }
 
 function openTaskModal({ scope, dateKey, taskId }) {
-  editingContext = { scope, dateKey, taskId };
+  editingContext = { scope, dateKey, targetDateKey: dateKey, taskId };
   const label = getLabelForContext(scope, dateKey);
+
+  // Haftalık görevlerde tarih tıklanabilir, aylık hedeflerde sabit metin olsun
+  el.btnTaskDatePicker.disabled = scope !== 'weekly';
 
   const pinDesc = el.taskModal.querySelector('.pin-toggle-desc');
   if (taskId) {
@@ -815,24 +822,35 @@ async function saveTaskFromModal() {
   const text = el.taskTextInput.value.trim();
   if (!text) return;
 
-  const { scope, dateKey, taskId } = editingContext;
+  const { scope, dateKey: originalDateKey, targetDateKey, taskId } = editingContext;
+  const finalDateKey = scope === 'weekly' ? (targetDateKey || originalDateKey) : originalDateKey;
+  const dateChanged = scope === 'weekly' && Boolean(taskId) && finalDateKey !== originalDateKey;
   const wantPinned = el.taskPinCheckbox.checked;
-  const list = [...getTasksList(scope, dateKey)];
   const now = Date.now();
   let targetTask;
   let wasPinned = false;
 
   if (taskId) {
-    const idx = list.findIndex((t) => t.id === taskId);
+    const origList = [...getTasksList(scope, originalDateKey)];
+    const idx = origList.findIndex((t) => t.id === taskId);
     if (idx === -1) return;
-    wasPinned = Boolean(list[idx].pinned);
+    wasPinned = Boolean(origList[idx].pinned);
     targetTask = {
-      ...list[idx],
+      ...origList[idx],
       text,
-      pinned: wantPinned && !list[idx].completed,
+      pinned: wantPinned && !origList[idx].completed,
       updatedAt: now
     };
-    list[idx] = targetTask;
+
+    if (dateChanged) {
+      origList.splice(idx, 1);
+      setTasksList(scope, originalDateKey, origList);
+      const destList = [...getTasksList(scope, finalDateKey), targetTask];
+      setTasksList(scope, finalDateKey, destList);
+    } else {
+      origList[idx] = targetTask;
+      setTasksList(scope, originalDateKey, origList);
+    }
   } else {
     targetTask = {
       id: generateId(scope === 'monthly' ? 'm' : 'w'),
@@ -842,17 +860,22 @@ async function saveTaskFromModal() {
       createdAt: now,
       updatedAt: now
     };
-    list.push(targetTask);
+    const destList = [...getTasksList(scope, finalDateKey), targetTask];
+    setTasksList(scope, finalDateKey, destList);
   }
 
-  // Önce veriyi anında kaydet ve modalı kapat (bildirim çağrısı asla kaydı bloklamasın)
-  setTasksList(scope, dateKey, list);
+  // Modalı anında kapat ve arayüzü güncelle
   closeTaskModal();
   renderAll();
 
-  // Google Takvim otomatik senkronizasyonu (haftalık görevler -> sarı tam gün etkinlik)
+  if (dateChanged) {
+    showToast(`Görev ${formatShortDate(parseDateKey(finalDateKey))} tarihine taşındı`);
+    flashDayCard(finalDateKey);
+  }
+
+  // Google Takvim otomatik senkronizasyonu (tarih değiştiyse etkinlik de yeni güne taşınır)
   if (scope === 'weekly') {
-    syncWeeklyTaskToGcal(dateKey, targetTask.id);
+    syncWeeklyTaskToGcal(finalDateKey, targetTask.id);
   }
 
   // Bildirim sabitleme veya kaldırma işlemi
@@ -860,24 +883,26 @@ async function saveTaskFromModal() {
     const res = await notifier.pinTask({
       task: targetTask,
       scope,
-      dateKey,
-      label: getNotificationLabel(scope, dateKey)
+      dateKey: finalDateKey,
+      label: getNotificationLabel(scope, finalDateKey)
     });
     if (!res.ok) {
-      const currentList = [...getTasksList(scope, dateKey)];
+      const currentList = [...getTasksList(scope, finalDateKey)];
       const i = currentList.findIndex((t) => t.id === targetTask.id);
       if (i !== -1) {
         currentList[i] = { ...currentList[i], pinned: false };
-        setTasksList(scope, dateKey, currentList);
+        setTasksList(scope, finalDateKey, currentList);
         renderAll();
       }
       showToast(res.reason, 3600);
-    } else {
+    } else if (!dateChanged) {
       showToast('Görev bildirim ekranına sabitlendi');
     }
   } else if (wasPinned) {
     notifier.unpinTask(targetTask.id);
-    showToast('Bildirim sabitlemesi kaldırıldı');
+    if (!dateChanged) {
+      showToast('Bildirim sabitlemesi kaldırıldı');
+    }
   }
 }
 
@@ -1000,9 +1025,12 @@ function unpinAllTasks() {
    Aylık Takvim Seçici Modalı
    ========================================================================== */
 
-function openCalendarModal() {
-  const thursday = addDays(activeWeekMonday, 3);
-  calendarCursor = { year: thursday.getFullYear(), month: thursday.getMonth() };
+function openCalendarModal({ mode = 'navigate', initialDateKey = null } = {}) {
+  calendarMode = mode;
+  calendarSelectedKey = mode === 'pick-task-date' ? initialDateKey : null;
+
+  const refDate = initialDateKey ? parseDateKey(initialDateKey) : addDays(activeWeekMonday, 3);
+  calendarCursor = { year: refDate.getFullYear(), month: refDate.getMonth() };
   renderCalendarModal();
   el.calendarModal.classList.remove('hidden');
   el.calendarModal.setAttribute('aria-hidden', 'false');
@@ -1011,6 +1039,17 @@ function openCalendarModal() {
 function closeCalendarModal() {
   el.calendarModal.classList.add('hidden');
   el.calendarModal.setAttribute('aria-hidden', 'true');
+  calendarMode = 'navigate';
+  calendarSelectedKey = null;
+}
+
+function selectTaskDateFromCalendar(cellKey) {
+  if (editingContext && editingContext.scope === 'weekly') {
+    editingContext.targetDateKey = cellKey;
+    el.taskModalSubtitle.textContent = getLabelForContext('weekly', cellKey);
+    updateGcalTemplateLink();
+  }
+  closeCalendarModal();
 }
 
 function renderCalendarModal() {
@@ -1032,7 +1071,9 @@ function renderCalendarModal() {
     const cellKey = formatDateKey(cellDate);
     const isOtherMonth = cellDate.getMonth() !== month;
     const isToday = cellKey === todayKey;
-    const inActiveWeek = cellKey >= activeWeekStartKey && cellKey <= activeWeekEndKey;
+    const isSelected = calendarMode === 'pick-task-date' && cellKey === calendarSelectedKey;
+    const inActiveWeek =
+      calendarMode === 'navigate' && cellKey >= activeWeekStartKey && cellKey <= activeWeekEndKey;
     const hasTasks = Array.isArray(weeklyTasks[cellKey]) && weeklyTasks[cellKey].length > 0;
 
     const btn = document.createElement('button');
@@ -1041,6 +1082,7 @@ function renderCalendarModal() {
     if (isOtherMonth) btn.classList.add('other-month');
     if (inActiveWeek) btn.classList.add('in-active-week');
     if (isToday) btn.classList.add('is-today');
+    if (isSelected) btn.classList.add('is-selected');
 
     const num = document.createElement('span');
     num.textContent = String(cellDate.getDate());
@@ -1053,6 +1095,10 @@ function renderCalendarModal() {
     }
 
     btn.addEventListener('click', () => {
+      if (calendarMode === 'pick-task-date') {
+        selectTaskDateFromCalendar(cellKey);
+        return;
+      }
       activeWeekMonday = getMondayOfWeek(cellDate);
       closeCalendarModal();
       renderWeek();
@@ -1468,7 +1514,7 @@ function processPendingUrlNotifAction() {
 
 function bindEvents() {
   // Header
-  el.btnCalendar.addEventListener('click', openCalendarModal);
+  el.btnCalendar.addEventListener('click', () => openCalendarModal());
   el.btnSearch.addEventListener('click', openSearchOverlay);
   el.btnPrevWeek.addEventListener('click', () => changeWeek(-1));
   el.btnNextWeek.addEventListener('click', () => changeWeek(1));
@@ -1536,11 +1582,22 @@ function bindEvents() {
     renderCalendarModal();
   });
   el.btnCalToday.addEventListener('click', () => {
+    if (calendarMode === 'pick-task-date') {
+      selectTaskDateFromCalendar(formatDateKey(new Date()));
+      return;
+    }
     closeCalendarModal();
     goToToday();
   });
 
   // Görev Modalı
+  el.btnTaskDatePicker.addEventListener('click', () => {
+    if (!editingContext || editingContext.scope !== 'weekly') return;
+    openCalendarModal({
+      mode: 'pick-task-date',
+      initialDateKey: editingContext.targetDateKey || editingContext.dateKey
+    });
+  });
   el.btnCloseTask.addEventListener('click', closeTaskModal);
   el.btnCancelTask.addEventListener('click', closeTaskModal);
   el.taskModal.addEventListener('click', (e) => {
@@ -1649,9 +1706,9 @@ function bindEvents() {
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
 
     if (e.key === 'Escape') {
-      if (!el.taskModal.classList.contains('hidden')) closeTaskModal();
+      if (!el.calendarModal.classList.contains('hidden')) closeCalendarModal();
+      else if (!el.taskModal.classList.contains('hidden')) closeTaskModal();
       else if (!el.searchOverlay.classList.contains('hidden')) closeSearchOverlay();
-      else if (!el.calendarModal.classList.contains('hidden')) closeCalendarModal();
       else if (!el.settingsModal.classList.contains('hidden')) closeSettingsModal();
       else if (!el.monthlyView.classList.contains('hidden')) closeMonthlyPlan();
       return;
