@@ -142,6 +142,7 @@ const el = {
   // Not Defteri Drawer & Modalları
   notesView: document.getElementById('notes-view'),
   btnCloseNotes: document.getElementById('btn-close-notes'),
+  btnSyncNotesGtasks: document.getElementById('btn-sync-notes-gtasks'),
   btnNewNote: document.getElementById('btn-new-note'),
   notesSortSelect: document.getElementById('notes-sort-select'),
   notesSearchInput: document.getElementById('notes-search-input'),
@@ -675,6 +676,9 @@ async function backgroundAutoSync() {
 
   lastAutoSyncAt = Date.now();
   await performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: true });
+  if (gcal.hasTasksPermission()) {
+    await performTwoWayNotesGtasksSync({ allowInteractiveConnect: false, quietIfNoChange: true });
+  }
 }
 
 async function performManualRefreshSync() {
@@ -2673,6 +2677,202 @@ function applyNoteThemeToElement(node, bgHex) {
   return theme;
 }
 
+let isNotesGtasksSyncing = false;
+
+async function syncSingleNoteToGtasks(noteId) {
+  if (!gcal.hasTasksPermission()) return;
+  const notes = getNotes();
+  const idx = notes.findIndex((n) => n.id === noteId);
+  if (idx === -1) return;
+  const note = notes[idx];
+
+  // Şifreli not ise ve önceden Google Tasks'a gittiyse oradan sil
+  if (note.locked) {
+    if (note.gtaskId) {
+      const oldId = note.gtaskId;
+      note.gtaskId = null;
+      storage.commit();
+      await gcal.deleteNoteFromGoogleTasks(oldId);
+    }
+    return;
+  }
+
+  const res = await gcal.upsertNoteToGoogleTasks(note);
+  if (res.ok && res.gtaskId) {
+    const freshNotes = getNotes();
+    const freshIdx = freshNotes.findIndex((n) => n.id === noteId);
+    if (freshIdx !== -1 && (freshNotes[freshIdx].gtaskId !== res.gtaskId || res.remoteUpdatedAt)) {
+      freshNotes[freshIdx].gtaskId = res.gtaskId;
+      if (res.remoteUpdatedAt) freshNotes[freshIdx].updatedAt = res.remoteUpdatedAt;
+      storage.commit();
+    }
+  }
+}
+
+async function performTwoWayNotesGtasksSync({ allowInteractiveConnect = true, quietIfNoChange = false } = {}) {
+  if (isNotesGtasksSyncing) return { ok: false, busy: true };
+
+  if (!gcal.isConfigured()) {
+    if (allowInteractiveConnect) {
+      showToast('Önce 3 nokta menüsünden Google Client ID ayarlanmalı.', 3400);
+    }
+    return { ok: false, reason: 'unconfigured' };
+  }
+
+  if (!gcal.hasTasksPermission()) {
+    if (!allowInteractiveConnect) return { ok: false, reason: 'needs_scope' };
+    const conn = await gcal.connect({ silent: false });
+    if (!conn.ok) {
+      showToast(conn.reason, 3600);
+      return { ok: false, reason: conn.reason };
+    }
+    if (!gcal.hasTasksPermission()) {
+      showToast('Google Görevler izni verilmedi.', 3500);
+      return { ok: false, reason: 'needs_scope' };
+    }
+  }
+
+  isNotesGtasksSyncing = true;
+  if (el.btnSyncNotesGtasks) el.btnSyncNotesGtasks.classList.add('spinning');
+
+  try {
+    const fetchRes = await gcal.fetchNotesFromGoogleTasks();
+    if (!fetchRes.ok) {
+      if (allowInteractiveConnect || !quietIfNoChange) {
+        const hint =
+          fetchRes.status === 403
+            ? 'Google Cloud Console\'da "Google Tasks API" etkinleştirilmemiş olabilir.'
+            : (fetchRes.error || 'Google Görevler eşitlenemedi.');
+        showToast(hint, 4200);
+      }
+      return { ok: false, reason: fetchRes.error };
+    }
+
+    const remoteNotes = fetchRes.notes || [];
+    const remoteIds = new Set(remoteNotes.map((r) => r.gtaskId));
+    const localNotes = getNotes();
+
+    let pulled = 0;
+    let updated = 0;
+    let removed = 0;
+    let pushed = 0;
+    let dirty = false;
+    const toPush = [];
+
+    // A) Google Tasks ("Ajandam Notlar") -> Yerel Not Defteri
+    for (const r of remoteNotes) {
+      let local = localNotes.find((n) => n.gtaskId === r.gtaskId);
+      if (!local) {
+        const normTitle = (r.title || '').trim().toLocaleLowerCase('tr-TR');
+        const normBody = (r.content || '').trim();
+        local = localNotes.find(
+          (n) =>
+            !n.locked &&
+            !n.gtaskId &&
+            (n.title || '').trim().toLocaleLowerCase('tr-TR') === normTitle &&
+            (n.content || '').trim() === normBody
+        );
+      }
+
+      if (!local) {
+        localNotes.unshift({
+          id: generateId('note'),
+          title: r.title || 'Başlıksız Not',
+          content: r.content || '',
+          bgColor: NOTE_COLOR_PRESETS[0].bg,
+          locked: false,
+          passHash: null,
+          passSalt: null,
+          gtaskId: r.gtaskId,
+          createdAt: r.updatedAt,
+          updatedAt: r.updatedAt
+        });
+        pulled++;
+        dirty = true;
+        continue;
+      }
+
+      // Şifreli not asla uzaktan ezilmez
+      if (local.locked) continue;
+
+      if (local.gtaskId !== r.gtaskId) {
+        local.gtaskId = r.gtaskId;
+        dirty = true;
+      }
+
+      const differs = (local.title || '').trim() !== r.title || (local.content || '').trim() !== r.content;
+      if (differs) {
+        if (r.updatedAt >= (local.updatedAt || 0)) {
+          local.title = r.title || 'Başlıksız Not';
+          local.content = r.content || '';
+          local.updatedAt = r.updatedAt;
+          updated++;
+          dirty = true;
+        } else {
+          toPush.push(local);
+        }
+      }
+    }
+
+    // B) Google Tasks'ta silinmiş şifresiz notları yerelden sil + henüz gönderilmemiş şifresiz notları topla
+    for (let i = localNotes.length - 1; i >= 0; i--) {
+      const n = localNotes[i];
+      if (n.locked) {
+        // Önceden şifresizken Google Tasks'a gittiyse temizle
+        if (n.gtaskId) {
+          const oldId = n.gtaskId;
+          n.gtaskId = null;
+          dirty = true;
+          gcal.deleteNoteFromGoogleTasks(oldId);
+        }
+        continue;
+      }
+      if (n.gtaskId) {
+        if (!remoteIds.has(n.gtaskId)) {
+          localNotes.splice(i, 1);
+          removed++;
+          dirty = true;
+        }
+      } else {
+        toPush.push(n);
+      }
+    }
+
+    // C) Yerelde yeni veya daha güncel şifresiz notları Google Tasks'a gönder
+    for (const note of toPush) {
+      const up = await gcal.upsertNoteToGoogleTasks(note);
+      if (up.ok && up.gtaskId) {
+        note.gtaskId = up.gtaskId;
+        if (up.remoteUpdatedAt) note.updatedAt = up.remoteUpdatedAt;
+        pushed++;
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      storage.commit();
+      renderNotesGrid();
+    }
+
+    const total = pulled + pushed + updated + removed;
+    if (total > 0) {
+      const parts = [];
+      if (pulled > 0) parts.push(`${pulled} alındı`);
+      if (pushed > 0) parts.push(`${pushed} gönderildi`);
+      if (updated > 0) parts.push(`${updated} güncellendi`);
+      if (removed > 0) parts.push(`${removed} silindi`);
+      showToast(`Google Görevler eşitlendi (${parts.join(', ')})`);
+    } else if (!quietIfNoChange) {
+      showToast('Ajandam Notlar güncel');
+    }
+
+    return { ok: true, pulled, pushed, updated, removed };
+  } finally {
+    isNotesGtasksSyncing = false;
+    if (el.btnSyncNotesGtasks) el.btnSyncNotesGtasks.classList.remove('spinning');
+  }
+}
+
 function openNotesView() {
   closeMonthlyPlan();
   el.notesSortSelect.value = notesSortMode;
@@ -2680,6 +2880,9 @@ function openNotesView() {
   renderNotesGrid();
   el.notesView.classList.remove('hidden');
   el.notesView.setAttribute('aria-hidden', 'false');
+  if (gcal.hasTasksPermission()) {
+    performTwoWayNotesGtasksSync({ allowInteractiveConnect: false, quietIfNoChange: true });
+  }
 }
 
 function closeNotesView() {
@@ -2858,6 +3061,7 @@ async function saveNoteFromModal() {
 
   const now = Date.now();
   const notes = getNotes();
+  let savedNoteId = noteId;
 
   if (noteId) {
     const idx = notes.findIndex((n) => n.id === noteId);
@@ -2874,14 +3078,16 @@ async function saveNoteFromModal() {
       };
     }
   } else {
+    savedNoteId = generateId('note');
     notes.unshift({
-      id: generateId('note'),
+      id: savedNoteId,
       title: title || content.split('\n')[0].slice(0, 40),
       content,
       bgColor,
       locked: Boolean(wantLocked && passHash),
       passHash,
       passSalt,
+      gtaskId: null,
       createdAt: now,
       updatedAt: now
     });
@@ -2891,6 +3097,7 @@ async function saveNoteFromModal() {
   closeNoteModal();
   renderNotesGrid();
   showToast(noteId ? 'Not güncellendi' : 'Not kaydedildi');
+  syncSingleNoteToGtasks(savedNoteId);
 }
 
 function deleteEditingNote() {
@@ -2900,18 +3107,25 @@ function deleteEditingNote() {
   if (idx === -1) return;
 
   const removed = { ...notes[idx] };
+  const removedGtaskId = removed.gtaskId || null;
   notes.splice(idx, 1);
   storage.commit();
   closeNoteModal();
   renderNotesGrid();
 
+  if (removedGtaskId) {
+    gcal.deleteNoteFromGoogleTasks(removedGtaskId);
+  }
+
   showToast('Not silindi', 5000, {
     actionLabel: 'Geri Al',
     onAction: () => {
+      const restored = { ...removed, gtaskId: null, updatedAt: Date.now() };
       const current = getNotes();
-      current.splice(Math.min(idx, current.length), 0, removed);
+      current.splice(Math.min(idx, current.length), 0, restored);
       storage.commit();
       renderNotesGrid();
+      syncSingleNoteToGtasks(restored.id);
       showToast('Not geri alındı');
     }
   });
@@ -3099,6 +3313,9 @@ function bindEvents() {
 
   // Not Defteri Kontrolleri
   el.btnCloseNotes.addEventListener('click', closeNotesView);
+  el.btnSyncNotesGtasks.addEventListener('click', () => {
+    performTwoWayNotesGtasksSync({ allowInteractiveConnect: true, quietIfNoChange: false });
+  });
   el.btnNewNote.addEventListener('click', () => openNoteModal(null));
   el.notesSortSelect.addEventListener('change', (e) => {
     notesSortMode = e.target.value;
@@ -3268,18 +3485,24 @@ function bindEvents() {
   el.btnGcalConnect.addEventListener('click', async () => {
     const res = await gcal.connect();
     if (res.ok) {
-      showToast(`Google Takvim bağlandı (${gcal.getAccountHint()}), eşitleniyor...`);
+      showToast(`Google bağlandı (${gcal.getAccountHint()}), eşitleniyor...`);
       await performTwoWayGcalSync({ allowInteractiveConnect: false, quietIfNoChange: false });
+      if (gcal.hasTasksPermission()) {
+        await performTwoWayNotesGtasksSync({ allowInteractiveConnect: false, quietIfNoChange: true });
+      }
     } else {
       showToast(res.reason, 4000);
     }
   });
   el.btnGcalDisconnect.addEventListener('click', () => {
     gcal.disconnect();
-    showToast('Google Takvim bağlantısı kesildi');
+    showToast('Google bağlantısı kesildi');
   });
-  el.btnGcalSyncAll.addEventListener('click', () => {
-    performTwoWayGcalSync({ allowInteractiveConnect: true, quietIfNoChange: false });
+  el.btnGcalSyncAll.addEventListener('click', async () => {
+    await performTwoWayGcalSync({ allowInteractiveConnect: true, quietIfNoChange: false });
+    if (gcal.hasTasksPermission()) {
+      await performTwoWayNotesGtasksSync({ allowInteractiveConnect: false, quietIfNoChange: true });
+    }
   });
   el.btnRefreshPinned.addEventListener('click', refreshAllPinnedNotifications);
   el.btnUnpinAll.addEventListener('click', unpinAllTasks);

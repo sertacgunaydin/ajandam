@@ -46,6 +46,7 @@ function normalizeNotes(raw) {
       locked: Boolean(n.locked && n.passHash),
       passHash: typeof n.passHash === 'string' ? n.passHash : null,
       passSalt: typeof n.passSalt === 'string' ? n.passSalt : null,
+      gtaskId: typeof n.gtaskId === 'string' ? n.gtaskId : null,
       createdAt: typeof n.createdAt === 'number' ? n.createdAt : Date.now(),
       updatedAt: typeof n.updatedAt === 'number' ? n.updatedAt : Date.now()
     }));

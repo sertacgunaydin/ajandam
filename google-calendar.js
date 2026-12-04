@@ -4,9 +4,13 @@ const CLIENT_ID_STORAGE = 'ajandam_gcal_client_id_v1';
 const AUTOSYNC_STORAGE = 'ajandam_gcal_autosync_v1';
 const WAS_CONNECTED_STORAGE = 'ajandam_gcal_was_connected_v1';
 const TOKEN_STORAGE = 'ajandam_gcal_token_v1';
+const GTASKS_LIST_ID_STORAGE = 'ajandam_gtasks_list_id_v1';
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
+const GOOGLE_SCOPES = `${CALENDAR_SCOPE} ${TASKS_SCOPE}`;
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
+const TASKS_API_BASE = 'https://tasks.googleapis.com/tasks/v1';
 const AJANDAM_DESC_MARKER = 'Haftalık Ajandam';
 
 function nextDateKey(dateKey) {
@@ -60,6 +64,8 @@ export class GoogleCalendarSync {
     this.wasConnected = localStorage.getItem(WAS_CONNECTED_STORAGE) === 'true';
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    this.grantedScope = '';
+    this.tasksListId = localStorage.getItem(GTASKS_LIST_ID_STORAGE) || null;
     this.tokenClient = null;
     this.gisLoaded = false;
 
@@ -123,6 +129,10 @@ export class GoogleCalendarSync {
     return this.wasConnected;
   }
 
+  hasTasksPermission() {
+    return this.isConnected() && String(this.grantedScope || '').includes('tasks');
+  }
+
   restoreSessionToken() {
     try {
       // localStorage kullan: Android PWA arka plana gidince oturum silinmesin
@@ -132,6 +142,7 @@ export class GoogleCalendarSync {
       if (parsed.accessToken && parsed.expiresAt && Date.now() < parsed.expiresAt - 15000) {
         this.accessToken = parsed.accessToken;
         this.tokenExpiresAt = parsed.expiresAt;
+        this.grantedScope = parsed.scope || '';
         localStorage.setItem(TOKEN_STORAGE, raw);
       } else {
         localStorage.removeItem(TOKEN_STORAGE);
@@ -142,15 +153,17 @@ export class GoogleCalendarSync {
     }
   }
 
-  saveSessionToken(token, expiresInSeconds) {
+  saveSessionToken(token, expiresInSeconds, scope = '') {
     this.accessToken = token;
     this.tokenExpiresAt = Date.now() + Number(expiresInSeconds || 3500) * 1000;
+    this.grantedScope = scope || GOOGLE_SCOPES;
     this.wasConnected = true;
     localStorage.setItem(WAS_CONNECTED_STORAGE, 'true');
     try {
       const payload = JSON.stringify({
         accessToken: this.accessToken,
-        expiresAt: this.tokenExpiresAt
+        expiresAt: this.tokenExpiresAt,
+        scope: this.grantedScope
       });
       localStorage.setItem(TOKEN_STORAGE, payload);
     } catch {
@@ -161,9 +174,12 @@ export class GoogleCalendarSync {
   clearSessionToken({ forgetDevice = false } = {}) {
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    this.grantedScope = '';
     if (forgetDevice) {
       this.wasConnected = false;
+      this.tasksListId = null;
       localStorage.removeItem(WAS_CONNECTED_STORAGE);
+      localStorage.removeItem(GTASKS_LIST_ID_STORAGE);
     }
     try {
       localStorage.removeItem(TOKEN_STORAGE);
@@ -273,11 +289,11 @@ export class GoogleCalendarSync {
       try {
         this.tokenClient = window.google.accounts.oauth2.initTokenClient({
           client_id: this.clientId,
-          scope: CALENDAR_SCOPE,
+          scope: GOOGLE_SCOPES,
           hint: GOOGLE_CALENDAR_CONFIG.accountHint,
           callback: (resp) => {
             if (resp && resp.access_token) {
-              this.saveSessionToken(resp.access_token, resp.expires_in);
+              this.saveSessionToken(resp.access_token, resp.expires_in, resp.scope || '');
               this.emitStatus();
               finish({ ok: true });
             } else {
@@ -501,5 +517,187 @@ export class GoogleCalendarSync {
       windowStart: minDateKey,
       windowEnd: maxDateKey
     };
+  }
+
+  /* ========================================================================
+     Google Görevler (Google Tasks) — "Ajandam Notlar" Çift Yönlü Senkronizasyon
+     ======================================================================== */
+
+  async tasksApiFetch(path, options = {}) {
+    if (!this.isConnected()) {
+      return { ok: false, status: 401, error: 'Google oturumu açık değil.' };
+    }
+    try {
+      const res = await fetch(`${TASKS_API_BASE}${path}`, {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          'Content-Type': 'application/json',
+          ...(options.headers || {})
+        }
+      });
+
+      if (res.status === 401) {
+        this.clearSessionToken({ forgetDevice: false });
+        this.emitStatus();
+        return { ok: false, status: 401, error: 'Google oturumu sona erdi. Tekrar bağlan.' };
+      }
+
+      if (res.status === 204 || res.status === 410) {
+        return { ok: true, status: res.status, data: null };
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = data?.error?.message || `Google Tasks hatası (${res.status})`;
+        return { ok: false, status: res.status, error: msg };
+      }
+      return { ok: true, status: res.status, data };
+    } catch (err) {
+      return { ok: false, status: 0, error: err?.message || 'İnternet bağlantısı yok.' };
+    }
+  }
+
+  async ensureTasksListId() {
+    if (!this.isConnected()) return { ok: false, error: 'Google oturumu açık değil.' };
+
+    const targetTitle = (GOOGLE_CALENDAR_CONFIG.tasksListTitle || 'Ajandam Notlar').trim();
+
+    if (this.tasksListId) {
+      const check = await this.tasksApiFetch(`/users/@me/lists/${encodeURIComponent(this.tasksListId)}`);
+      if (check.ok && check.data?.id) {
+        return { ok: true, listId: check.data.id };
+      }
+      if (check.status === 403) {
+        return check;
+      }
+      this.tasksListId = null;
+      localStorage.removeItem(GTASKS_LIST_ID_STORAGE);
+    }
+
+    const listRes = await this.tasksApiFetch('/users/@me/lists?maxResults=100');
+    if (!listRes.ok) return listRes;
+
+    const lists = listRes.data?.items || [];
+    const existing = lists.find(
+      (l) => (l.title || '').trim().toLocaleLowerCase('tr-TR') === targetTitle.toLocaleLowerCase('tr-TR')
+    );
+
+    if (existing && existing.id) {
+      this.tasksListId = existing.id;
+      localStorage.setItem(GTASKS_LIST_ID_STORAGE, existing.id);
+      return { ok: true, listId: existing.id };
+    }
+
+    const createRes = await this.tasksApiFetch('/users/@me/lists', {
+      method: 'POST',
+      body: JSON.stringify({ title: targetTitle })
+    });
+    if (!createRes.ok || !createRes.data?.id) return createRes;
+
+    this.tasksListId = createRes.data.id;
+    localStorage.setItem(GTASKS_LIST_ID_STORAGE, createRes.data.id);
+    return { ok: true, listId: createRes.data.id };
+  }
+
+  async fetchNotesFromGoogleTasks() {
+    if (!this.hasTasksPermission()) {
+      return { ok: false, needsScope: true, error: 'Google Görevler izni için tekrar bağlan.' };
+    }
+
+    const listInfo = await this.ensureTasksListId();
+    if (!listInfo.ok) return listInfo;
+
+    const listId = encodeURIComponent(listInfo.listId);
+    let pageToken = null;
+    const notes = [];
+
+    do {
+      const params = new URLSearchParams({
+        showCompleted: 'true',
+        showHidden: 'true',
+        maxResults: '100'
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const res = await this.tasksApiFetch(`/lists/${listId}/tasks?${params.toString()}`);
+      if (!res.ok) return res;
+
+      for (const item of res.data?.items || []) {
+        if (!item || item.deleted) continue;
+        const title = (item.title || '').trim();
+        const content = (item.notes || '').trim();
+        if (!title && !content) continue;
+        notes.push({
+          gtaskId: item.id,
+          title,
+          content,
+          updatedAt: item.updated ? Date.parse(item.updated) : Date.now()
+        });
+      }
+
+      pageToken = res.data?.nextPageToken || null;
+    } while (pageToken);
+
+    return { ok: true, notes };
+  }
+
+  async upsertNoteToGoogleTasks(note) {
+    // Şifreli notlar kesinlikle Google Tasks'a gönderilmez!
+    if (!note || note.locked) return { ok: false, skipped: true };
+    if (!this.hasTasksPermission()) return { ok: false, skipped: true };
+
+    const listInfo = await this.ensureTasksListId();
+    if (!listInfo.ok) return listInfo;
+
+    const listId = encodeURIComponent(listInfo.listId);
+    const payload = {
+      title: (note.title || 'Başlıksız Not').slice(0, 1024),
+      notes: note.content || ''
+    };
+
+    if (note.gtaskId) {
+      const patchRes = await this.tasksApiFetch(
+        `/lists/${listId}/tasks/${encodeURIComponent(note.gtaskId)}`,
+        { method: 'PATCH', body: JSON.stringify(payload) }
+      );
+      if (patchRes.ok && patchRes.data?.id) {
+        return {
+          ok: true,
+          gtaskId: patchRes.data.id,
+          remoteUpdatedAt: patchRes.data.updated ? Date.parse(patchRes.data.updated) : Date.now()
+        };
+      }
+      if (patchRes.status !== 404 && patchRes.status !== 410) {
+        return patchRes;
+      }
+    }
+
+    const postRes = await this.tasksApiFetch(`/lists/${listId}/tasks`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (postRes.ok && postRes.data?.id) {
+      return {
+        ok: true,
+        gtaskId: postRes.data.id,
+        remoteUpdatedAt: postRes.data.updated ? Date.parse(postRes.data.updated) : Date.now()
+      };
+    }
+    return postRes;
+  }
+
+  async deleteNoteFromGoogleTasks(gtaskId) {
+    if (!gtaskId || !this.hasTasksPermission()) return { ok: false, skipped: true };
+    const listInfo = await this.ensureTasksListId();
+    if (!listInfo.ok) return listInfo;
+
+    const listId = encodeURIComponent(listInfo.listId);
+    const res = await this.tasksApiFetch(
+      `/lists/${listId}/tasks/${encodeURIComponent(gtaskId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.ok || res.status === 404 || res.status === 410) return { ok: true };
+    return res;
   }
 }

@@ -29,7 +29,10 @@ export const GOOGLE_CALENDAR_CONFIG = {
   eventColorId: '5',
 
   // Etkinliklerin ekleneceği takvim ('primary' = hesabın ana takvimi)
-  calendarId: 'primary'
+  calendarId: 'primary',
+
+  // Google Görevler (Google Tasks) içinde notların senkronize edileceği liste adı
+  tasksListTitle: 'Ajandam Notlar'
 };
 
 export function isGoogleClientIdValid(clientId) {
