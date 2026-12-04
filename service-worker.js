@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ajandam-cache-v20';
+const CACHE_NAME = 'ajandam-cache-v21';
 
 const CORE_ASSETS = [
   './',

@@ -242,7 +242,6 @@ const el = {
   firebaseStatusDesc: document.getElementById('firebase-status-desc'),
   syncKeyInput: document.getElementById('sync-key-input'),
   btnSaveSyncKey: document.getElementById('btn-save-sync-key'),
-  btnGoTodayMenu: document.getElementById('btn-go-today-menu'),
   btnExportJson: document.getElementById('btn-export-json'),
   inputImportJson: document.getElementById('input-import-json'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
@@ -1378,6 +1377,9 @@ function openTaskModal({ scope, dateKey, taskId }) {
 
   const label = getLabelForContext(scope, dateKey);
   const isWeekly = scope === 'weekly';
+
+  // Haftalık görev modalı kırmızı, Aylık Plan hedef modalı yeşil tema
+  el.taskModal.classList.toggle('modal-theme-green', !isWeekly);
 
   // Haftalık görevlerde tarih tıklanabilir, aylık hedeflerde sabit metin olsun
   el.btnTaskDatePicker.disabled = !isWeekly;
@@ -3510,11 +3512,6 @@ function bindEvents() {
     const saved = storage.setSyncKey(el.syncKeyInput.value);
     el.syncKeyInput.value = saved;
     showToast(`Senkronizasyon kodu güncellendi: ${saved}`);
-  });
-  el.btnGoTodayMenu.addEventListener('click', () => {
-    closeSettingsModal();
-    closeMonthlyPlan();
-    goToToday();
   });
   el.btnExportJson.addEventListener('click', () => {
     const blob = new Blob([storage.exportJSON()], { type: 'application/json' });
