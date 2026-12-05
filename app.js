@@ -8,6 +8,7 @@ import {
   hashNotePassword,
   sortNotesList
 } from './notes.js';
+import { sanitizeRichText, stripHtmlToPlainText } from './richtext.js';
 
 const DAY_NAMES = [
   'Pazartesi',
@@ -880,8 +881,8 @@ function createTaskElement(task, scope, dateKey) {
   });
 
   const textEl = document.createElement('span');
-  textEl.className = 'task-text';
-  textEl.textContent = task.text;
+  textEl.className = 'task-text rich-text';
+  textEl.innerHTML = sanitizeRichText(task.text);
 
   row.appendChild(checkBtn);
   row.appendChild(textEl);
@@ -1942,13 +1943,14 @@ function renderSearchResults(rawQuery) {
     const dateObj = parseDateKey(dateKey);
     const dateLabel = formatFullTurkishDate(dateObj);
     for (const task of tasks) {
-      if ((task.text || '').toLocaleLowerCase('tr-TR').includes(qLower)) {
+      const plain = stripHtmlToPlainText(task.text || '');
+      if (plain.toLocaleLowerCase('tr-TR').includes(qLower)) {
         matches.push({
           scope: 'weekly',
           dateKey,
           sortKey: dateKey,
           dateLabel,
-          text: task.text,
+          text: plain,
           completed: Boolean(task.completed)
         });
       }
@@ -1961,13 +1963,14 @@ function renderSearchResults(rawQuery) {
     const { year, month } = parseMonthKey(monthKey);
     const dateLabel = `${formatMonthLabel(year, month)} · Aylık Plan`;
     for (const task of tasks) {
-      if ((task.text || '').toLocaleLowerCase('tr-TR').includes(qLower)) {
+      const plain = stripHtmlToPlainText(task.text || '');
+      if (plain.toLocaleLowerCase('tr-TR').includes(qLower)) {
         matches.push({
           scope: 'monthly',
           dateKey: monthKey,
           sortKey: `${monthKey}-99`,
           dateLabel,
-          text: task.text,
+          text: plain,
           completed: Boolean(task.completed)
         });
       }
@@ -2177,7 +2180,7 @@ function renderPinnedSection() {
 
     const txt = document.createElement('span');
     txt.className = 'pinned-list-text';
-    txt.textContent = entry.task.text;
+    txt.textContent = stripHtmlToPlainText(entry.task.text);
 
     const dt = document.createElement('span');
     dt.className = 'pinned-list-date';
@@ -2898,8 +2901,8 @@ function renderNotesGrid() {
 
   if (query) {
     list = list.filter((n) => {
-      const titleMatch = (n.title || '').toLocaleLowerCase('tr-TR').includes(query);
-      const bodyMatch = !n.locked && (n.content || '').toLocaleLowerCase('tr-TR').includes(query);
+      const titleMatch = stripHtmlToPlainText(n.title || '').toLocaleLowerCase('tr-TR').includes(query);
+      const bodyMatch = !n.locked && stripHtmlToPlainText(n.content || '').toLocaleLowerCase('tr-TR').includes(query);
       return titleMatch || bodyMatch;
     });
   }
@@ -2921,8 +2924,8 @@ function renderNotesGrid() {
     applyNoteThemeToElement(card, note.bgColor);
 
     const titleEl = document.createElement('div');
-    titleEl.className = 'note-card-title';
-    titleEl.textContent = note.title || (note.locked ? 'Kilitli Not' : 'Başlıksız Not');
+    titleEl.className = 'note-card-title rich-text';
+    titleEl.innerHTML = sanitizeRichText(note.title || (note.locked ? 'Kilitli Not' : 'Başlıksız Not'));
     card.appendChild(titleEl);
 
     if (note.locked) {
@@ -2937,8 +2940,8 @@ function renderNotesGrid() {
       card.appendChild(lockWrap);
     } else if (note.content) {
       const prevEl = document.createElement('div');
-      prevEl.className = 'note-card-preview';
-      prevEl.textContent = note.content;
+      prevEl.className = 'note-card-preview rich-text';
+      prevEl.innerHTML = sanitizeRichText(note.content);
       card.appendChild(prevEl);
     }
 
@@ -3065,12 +3068,14 @@ async function saveNoteFromModal() {
   const notes = getNotes();
   let savedNoteId = noteId;
 
+  const fallbackTitle = stripHtmlToPlainText(content).split('\n')[0].slice(0, 40) || 'Başlıksız Not';
+
   if (noteId) {
     const idx = notes.findIndex((n) => n.id === noteId);
     if (idx !== -1) {
       notes[idx] = {
         ...notes[idx],
-        title: title || content.split('\n')[0].slice(0, 40),
+        title: title || fallbackTitle,
         content,
         bgColor,
         locked: Boolean(wantLocked && passHash),
@@ -3083,7 +3088,7 @@ async function saveNoteFromModal() {
     savedNoteId = generateId('note');
     notes.unshift({
       id: savedNoteId,
-      title: title || content.split('\n')[0].slice(0, 40),
+      title: title || fallbackTitle,
       content,
       bgColor,
       locked: Boolean(wantLocked && passHash),

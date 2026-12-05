@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ajandam-cache-v21';
+const CACHE_NAME = 'ajandam-cache-v22';
 
 const CORE_ASSETS = [
   './',
@@ -6,6 +6,7 @@ const CORE_ASSETS = [
   './styles.css',
   './app.js',
   './notes.js',
+  './richtext.js',
   './storage.js',
   './notifications.js',
   './firebase-config.js',

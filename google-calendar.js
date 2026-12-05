@@ -1,4 +1,5 @@
 import { GOOGLE_CALENDAR_CONFIG, isGoogleClientIdValid } from './google-calendar-config.js';
+import { stripHtmlToPlainText } from './richtext.js';
 
 const CLIENT_ID_STORAGE = 'ajandam_gcal_client_id_v1';
 const AUTOSYNC_STORAGE = 'ajandam_gcal_autosync_v1';
@@ -334,8 +335,10 @@ export class GoogleCalendarSync {
 
   buildEventPayload(task, dateKey, category = null) {
     const prefix = task.completed ? '✓ ' : '';
+    const plainSummary = stripHtmlToPlainText(task.text) || task.text;
+    const hasHtml = String(task.text || '').includes('<');
     return {
-      summary: `${prefix}${task.text}`,
+      summary: `${prefix}${plainSummary}`,
       description: 'Haftalık Ajandam uygulaması üzerinden senkronize edildi.',
       start: { date: dateKey },
       end: { date: nextDateKey(dateKey) },
@@ -345,6 +348,7 @@ export class GoogleCalendarSync {
         private: {
           ajandam: '1',
           ajandamTaskId: String(task.id || ''),
+          ajandamRawText: hasHtml ? String(task.text).slice(0, 900) : '',
           ajandamCategoryId: category ? String(category.id || '') : '',
           ajandamCategoryName: category ? String(category.name || '') : '',
           ajandamCategoryColor: category ? String(category.color || '') : ''
@@ -495,6 +499,10 @@ export class GoogleCalendarSync {
         if (!text) continue;
 
         const priv = ev.extendedProperties?.private || {};
+        const rawText =
+          priv.ajandamRawText && stripHtmlToPlainText(priv.ajandamRawText) === text
+            ? priv.ajandamRawText
+            : text;
         matched.push({
           eventId: ev.id,
           taskId: priv.ajandamTaskId || null,
@@ -502,7 +510,7 @@ export class GoogleCalendarSync {
           categoryName: priv.ajandamCategoryName || null,
           categoryColor: priv.ajandamCategoryColor || null,
           dateKey: ev.start.date,
-          text,
+          text: rawText,
           completed,
           updatedAt: ev.updated ? Date.parse(ev.updated) : Date.now()
         });

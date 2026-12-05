@@ -5,6 +5,8 @@
  * ServiceWorkerRegistration.showNotification() özelliğini kullanır.
  */
 
+import { stripHtmlToPlainText } from './richtext.js';
+
 const TAG_PREFIX = 'ajandam-pin-';
 
 function withTimeout(promise, ms = 1800, fallback = null) {
@@ -88,7 +90,7 @@ export class PinNotificationManager {
     const tag = `${TAG_PREFIX}${task.id}`;
     const title = `${label}`;
     const options = {
-      body: task.text,
+      body: stripHtmlToPlainText(task.text),
       tag,
       renotify: false,
       requireInteraction: true,
