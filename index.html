@@ -269,9 +269,29 @@
         <textarea
           id="note-content-input"
           class="note-content-textarea"
-          rows="7"
+          rows="6"
           placeholder="Notunu buraya yaz..."
         ></textarea>
+
+        <!-- Mini HTML Biçimlendirme Çubuğu -->
+        <div class="fmt-toolbar" data-fmt-target="note" role="toolbar" aria-label="Metin biçimlendirme">
+          <button type="button" class="fmt-btn" data-fmt="b" title="Kalın (<b>)"><b>B</b></button>
+          <button type="button" class="fmt-btn" data-fmt="i" title="İtalik (<i>)"><i>I</i></button>
+          <button type="button" class="fmt-btn" data-fmt="u" title="Altı çizili (<u>)"><u>U</u></button>
+          <button type="button" class="fmt-btn" data-fmt="s" title="Üstü çizili (<s>)"><s>S</s></button>
+          <button type="button" class="fmt-btn" data-fmt="big" title="Büyüt (<big>)">A+</button>
+          <button type="button" class="fmt-btn" data-fmt="small" title="Küçült (<small>)">A−</button>
+          <button type="button" class="fmt-btn fmt-btn-mark" data-fmt="mark" title="Fosforlu vurgu (<mark>)">V</button>
+          <button type="button" class="fmt-btn" data-fmt="br" title="Alt satır (<br>)">↵</button>
+          <span class="fmt-sep" aria-hidden="true"></span>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#ef5350" style="--dot:#ef5350" title="Kırmızı yazı"></button>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#f6bf26" style="--dot:#f6bf26" title="Sarı yazı"></button>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#8bc34a" style="--dot:#8bc34a" title="Yeşil yazı"></button>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#4fc3f7" style="--dot:#4fc3f7" title="Mavi yazı"></button>
+          <label class="fmt-custom-color" title="Özel yazı rengi">
+            <input type="color" class="fmt-color-picker" value="#ff7043" aria-label="Özel yazı rengi" />
+          </label>
+        </div>
 
         <!-- Tek Satır: Arka Plan Renk Paleti + Özel Renk + Şifrele -->
         <div class="note-color-bar">
@@ -437,6 +457,26 @@
           placeholder="Görevi yaz..."
           required
         ></textarea>
+
+        <!-- Mini HTML Biçimlendirme Çubuğu -->
+        <div class="fmt-toolbar" data-fmt-target="task" role="toolbar" aria-label="Metin biçimlendirme">
+          <button type="button" class="fmt-btn" data-fmt="b" title="Kalın (<b>)"><b>B</b></button>
+          <button type="button" class="fmt-btn" data-fmt="i" title="İtalik (<i>)"><i>I</i></button>
+          <button type="button" class="fmt-btn" data-fmt="u" title="Altı çizili (<u>)"><u>U</u></button>
+          <button type="button" class="fmt-btn" data-fmt="s" title="Üstü çizili (<s>)"><s>S</s></button>
+          <button type="button" class="fmt-btn" data-fmt="big" title="Büyüt (<big>)">A+</button>
+          <button type="button" class="fmt-btn" data-fmt="small" title="Küçült (<small>)">A−</button>
+          <button type="button" class="fmt-btn fmt-btn-mark" data-fmt="mark" title="Fosforlu vurgu (<mark>)">V</button>
+          <button type="button" class="fmt-btn" data-fmt="br" title="Alt satır (<br>)">↵</button>
+          <span class="fmt-sep" aria-hidden="true"></span>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#ef5350" style="--dot:#ef5350" title="Kırmızı yazı"></button>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#f6bf26" style="--dot:#f6bf26" title="Sarı yazı"></button>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#8bc34a" style="--dot:#8bc34a" title="Yeşil yazı"></button>
+          <button type="button" class="fmt-color-dot" data-fmt="color:#4fc3f7" style="--dot:#4fc3f7" title="Mavi yazı"></button>
+          <label class="fmt-custom-color" title="Özel yazı rengi">
+            <input type="color" class="fmt-color-picker" value="#ff7043" aria-label="Özel yazı rengi" />
+          </label>
+        </div>
 
         <!-- Kategori Seçici (Renkli Minimalist Çipler) -->
         <div id="task-category-pills" class="category-pills" role="radiogroup" aria-label="Kategori seç">

@@ -1667,6 +1667,102 @@ button {
   border-color: var(--accent-task);
 }
 
+/* Ultra-Kompakt Tek Satır HTML Biçimlendirme Çubuğu */
+.fmt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: -6px;
+  padding: 3px 5px;
+  background-color: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-wrap: nowrap;
+}
+
+.fmt-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.fmt-btn {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #cfd3da;
+  background-color: rgba(255, 255, 255, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.fmt-btn:hover,
+.fmt-btn:active {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.fmt-btn-mark {
+  background-color: rgba(246, 191, 38, 0.22);
+  color: #ffd866;
+}
+
+.fmt-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background-color: rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+
+.fmt-color-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background-color: var(--dot);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.fmt-color-dot:hover,
+.fmt-color-dot:active {
+  transform: scale(1.14);
+  border-color: #ffffff;
+}
+
+.fmt-custom-color {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 1px;
+  flex-shrink: 0;
+}
+
+.fmt-color-picker {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fmt-color-picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.fmt-color-picker::-webkit-color-swatch {
+  border: none;
+  border-radius: 50%;
+}
+
 /* Kategori Çipleri (Görev Modalı) */
 .category-pills {
   display: flex;

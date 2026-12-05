@@ -3619,6 +3619,69 @@ function bindEvents() {
 
   setupSwipeNavigation();
   setupTaskDragAndDrop();
+  setupRichFormatToolbars();
+}
+
+function applyHtmlFormatToInput(inputEl, fmtCmd) {
+  if (!inputEl) return;
+  const val = inputEl.value || '';
+  const start = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : val.length;
+  const end = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : val.length;
+  const selected = val.slice(start, end);
+
+  let insertText = '';
+  let cursorPos = start;
+
+  if (fmtCmd === 'br') {
+    insertText = '<br>';
+    cursorPos = start + insertText.length;
+  } else if (fmtCmd.startsWith('color:')) {
+    const color = fmtCmd.slice(6);
+    const open = `<font color="${color}">`;
+    const close = '</font>';
+    insertText = `${open}${selected}${close}`;
+    cursorPos = selected ? start + insertText.length : start + open.length;
+  } else {
+    const open = `<${fmtCmd}>`;
+    const close = `</${fmtCmd}>`;
+    insertText = `${open}${selected}${close}`;
+    cursorPos = selected ? start + insertText.length : start + open.length;
+  }
+
+  inputEl.value = val.slice(0, start) + insertText + val.slice(end);
+  inputEl.focus();
+  inputEl.setSelectionRange(cursorPos, cursorPos);
+}
+
+function setupRichFormatToolbars() {
+  let lastNoteInput = el.noteContentInput;
+  el.noteTitleInput.addEventListener('focus', () => { lastNoteInput = el.noteTitleInput; });
+  el.noteContentInput.addEventListener('focus', () => { lastNoteInput = el.noteContentInput; });
+
+  document.querySelectorAll('.fmt-toolbar').forEach((toolbar) => {
+    const targetType = toolbar.dataset.fmtTarget;
+    const getTarget = () => (targetType === 'note' ? (lastNoteInput || el.noteContentInput) : el.taskTextInput);
+
+    // Seçimin kaybolmaması için butonlarda mousedown varsayılanını engelle
+    toolbar.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.fmt-btn, .fmt-color-dot')) {
+        e.preventDefault();
+      }
+    });
+
+    toolbar.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-fmt]');
+      if (!btn) return;
+      applyHtmlFormatToInput(getTarget(), btn.dataset.fmt);
+    });
+
+    const picker = toolbar.querySelector('.fmt-color-picker');
+    if (picker) {
+      picker.addEventListener('change', () => {
+        applyHtmlFormatToInput(getTarget(), `color:${picker.value}`);
+      });
+    }
+  });
 }
 
 /* ==========================================================================
