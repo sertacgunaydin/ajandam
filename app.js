@@ -154,6 +154,10 @@ const el = {
   noteModalTitle: document.getElementById('note-modal-title'),
   btnCloseNoteModal: document.getElementById('btn-close-note-modal'),
   noteForm: document.getElementById('note-form'),
+  noteReadView: document.getElementById('note-read-view'),
+  noteReadTitle: document.getElementById('note-read-title'),
+  noteReadContent: document.getElementById('note-read-content'),
+  noteEditFields: document.getElementById('note-edit-fields'),
   noteTitleInput: document.getElementById('note-title-input'),
   noteContentInput: document.getElementById('note-content-input'),
   noteColorSwatches: document.getElementById('note-color-swatches'),
@@ -165,6 +169,8 @@ const el = {
   notePasswordHint: document.getElementById('note-password-hint'),
   btnDeleteNote: document.getElementById('btn-delete-note'),
   btnCancelNote: document.getElementById('btn-cancel-note'),
+  btnEditNote: document.getElementById('btn-edit-note'),
+  btnSaveNote: document.getElementById('btn-save-note'),
 
   noteUnlockModal: document.getElementById('note-unlock-modal'),
   unlockNoteTitle: document.getElementById('unlock-note-title'),
@@ -196,6 +202,8 @@ const el = {
   taskModalSubtitle: document.getElementById('task-modal-subtitle'),
   btnCloseTask: document.getElementById('btn-close-task'),
   taskForm: document.getElementById('task-form'),
+  taskReadBox: document.getElementById('task-read-box'),
+  taskEditFields: document.getElementById('task-edit-fields'),
   taskTextInput: document.getElementById('task-text-input'),
   taskCategoryPills: document.getElementById('task-category-pills'),
   btnTaskPinToggle: document.getElementById('btn-task-pin-toggle'),
@@ -213,6 +221,8 @@ const el = {
   btnDeleteSeries: document.getElementById('btn-delete-series'),
   btnDeleteTask: document.getElementById('btn-delete-task'),
   btnCancelTask: document.getElementById('btn-cancel-task'),
+  btnEditTask: document.getElementById('btn-edit-task'),
+  btnSaveTask: document.getElementById('btn-save-task'),
 
   // Ayarlar & Senkronizasyon Modalı
   settingsModal: document.getElementById('settings-modal'),
@@ -1276,6 +1286,87 @@ function renderMonthlyReport() {
    Görev CRUD & Bildirim Sabitleme
    ========================================================================== */
 
+function applyInstantTaskMetaUpdate({ categoryId, isPinned, moveToDateKey } = {}) {
+  if (!editingContext || !editingContext.taskId) return;
+  const { scope, dateKey: curDateKey, taskId } = editingContext;
+  const origList = [...getTasksList(scope, curDateKey)];
+  const idx = origList.findIndex((t) => t.id === taskId);
+  if (idx === -1) return;
+
+  const prevTask = origList[idx];
+  const updated = {
+    ...prevTask,
+    updatedAt: Date.now()
+  };
+  if (categoryId !== undefined) updated.categoryId = categoryId;
+  if (isPinned !== undefined) updated.pinned = Boolean(isPinned) && !prevTask.completed;
+
+  const finalDateKey = scope === 'weekly' && moveToDateKey ? moveToDateKey : curDateKey;
+  const moved = finalDateKey !== curDateKey;
+
+  if (moved) {
+    origList.splice(idx, 1);
+    setTasksList(scope, curDateKey, origList);
+    setTasksList(scope, finalDateKey, [...getTasksList(scope, finalDateKey), updated]);
+    editingContext.dateKey = finalDateKey;
+    editingContext.targetDateKey = finalDateKey;
+    el.taskModalSubtitle.textContent = getLabelForContext(scope, finalDateKey);
+  } else {
+    origList[idx] = updated;
+    setTasksList(scope, curDateKey, origList);
+  }
+
+  renderAll();
+
+  if (scope === 'weekly') {
+    syncWeeklyTaskToGcal(finalDateKey, updated.id);
+  }
+
+  if (moved) {
+    showToast(`Görev ${formatShortDate(parseDateKey(finalDateKey))} tarihine taşındı`);
+    flashDayCard(finalDateKey);
+    if (updated.pinned && !updated.completed) {
+      notifier.pinTask({
+        task: updated,
+        scope,
+        dateKey: finalDateKey,
+        label: getNotificationLabel(scope, finalDateKey)
+      });
+    }
+  } else if (isPinned !== undefined) {
+    if (updated.pinned) {
+      notifier
+        .pinTask({
+          task: updated,
+          scope,
+          dateKey: finalDateKey,
+          label: getNotificationLabel(scope, finalDateKey)
+        })
+        .then((res) => {
+          if (!res.ok) {
+            const list = [...getTasksList(scope, finalDateKey)];
+            const i = list.findIndex((t) => t.id === updated.id);
+            if (i !== -1) {
+              list[i] = { ...list[i], pinned: false };
+              setTasksList(scope, finalDateKey, list);
+              if (editingContext && editingContext.taskId === updated.id) {
+                editingContext.isPinned = false;
+                updatePinToggleUI();
+              }
+              renderAll();
+            }
+            showToast(res.reason, 3600);
+          } else {
+            showToast('Görev bildirim ekranına sabitlendi');
+          }
+        });
+    } else if (prevTask.pinned) {
+      notifier.unpinTask(updated.id);
+      showToast('Bildirim sabitlemesi kaldırıldı');
+    }
+  }
+}
+
 function renderTaskCategoryPills() {
   if (!editingContext) return;
   const cats = getCategories();
@@ -1292,6 +1383,9 @@ function renderTaskCategoryPills() {
     if (!editingContext) return;
     editingContext.selectedCategoryId = null;
     renderTaskCategoryPills();
+    if (editingContext.mode === 'read' && editingContext.taskId) {
+      applyInstantTaskMetaUpdate({ categoryId: null });
+    }
   });
   el.taskCategoryPills.appendChild(noneBtn);
 
@@ -1313,6 +1407,9 @@ function renderTaskCategoryPills() {
       if (!editingContext) return;
       editingContext.selectedCategoryId = editingContext.selectedCategoryId === cat.id ? null : cat.id;
       renderTaskCategoryPills();
+      if (editingContext.mode === 'read' && editingContext.taskId) {
+        applyInstantTaskMetaUpdate({ categoryId: editingContext.selectedCategoryId });
+      }
     });
     el.taskCategoryPills.appendChild(btn);
   }
@@ -1359,6 +1456,32 @@ function updateRepeatPanelUI({ setSmartDefaults = false } = {}) {
   el.btnTaskRepeatToggle.classList.toggle('active', Boolean(rec));
 }
 
+function setTaskModalMode(mode) {
+  if (!editingContext) return;
+  editingContext.mode = mode;
+  const isRead = mode === 'read';
+
+  el.taskReadBox.classList.toggle('hidden', !isRead);
+  el.taskEditFields.classList.toggle('hidden', isRead);
+  el.btnEditTask.classList.toggle('hidden', !isRead);
+  el.btnSaveTask.classList.toggle('hidden', isRead);
+  el.btnCancelTask.textContent = isRead ? 'Kapat' : 'İptal';
+
+  if (isRead) {
+    el.taskModalTitle.textContent = editingContext.scope === 'monthly' ? 'Aylık Hedef' : 'Görev';
+    el.taskReadBox.innerHTML = sanitizeRichText(el.taskTextInput.value);
+  } else {
+    el.taskModalTitle.textContent = editingContext.taskId
+      ? 'Görevi Düzenle'
+      : (editingContext.scope === 'monthly' ? 'Yeni Aylık Hedef' : 'Yeni Görev');
+    requestAnimationFrame(() => {
+      el.taskTextInput.focus();
+      const len = el.taskTextInput.value.length;
+      el.taskTextInput.setSelectionRange(len, len);
+    });
+  }
+}
+
 function openTaskModal({ scope, dateKey, taskId }) {
   let task = null;
   if (taskId) {
@@ -1371,6 +1494,7 @@ function openTaskModal({ scope, dateKey, taskId }) {
     dateKey,
     targetDateKey: dateKey,
     taskId: task ? task.id : null,
+    mode: task ? 'read' : 'edit',
     isPinned: Boolean(task && task.pinned && !task.completed),
     selectedCategoryId: task?.categoryId || null,
     hadRecurrenceGroupId: task?.recurrenceGroupId || null
@@ -1390,7 +1514,6 @@ function openTaskModal({ scope, dateKey, taskId }) {
   el.repeatDeleteConfirm.classList.add('hidden');
 
   if (task) {
-    el.taskModalTitle.textContent = 'Görevi Düzenle';
     el.taskModalSubtitle.textContent = label;
     el.taskTextInput.value = task.text;
     el.btnTaskPinToggle.disabled = Boolean(task.completed);
@@ -1405,7 +1528,6 @@ function openTaskModal({ scope, dateKey, taskId }) {
     el.repeatMonthdayInput.value = String(existingRec?.dayOfMonth || dObj.getDate());
     el.repeatCountInput.value = String(existingRec?.count || 12);
   } else {
-    el.taskModalTitle.textContent = scope === 'monthly' ? 'Yeni Aylık Hedef' : 'Yeni Görev';
     el.taskModalSubtitle.textContent = label;
     el.taskTextInput.value = '';
     el.btnTaskPinToggle.disabled = false;
@@ -1421,14 +1543,10 @@ function openTaskModal({ scope, dateKey, taskId }) {
   renderTaskCategoryPills();
   updatePinToggleUI();
   updateRepeatPanelUI();
+  setTaskModalMode(task ? 'read' : 'edit');
 
   el.taskModal.classList.remove('hidden');
   el.taskModal.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => {
-    el.taskTextInput.focus();
-    const len = el.taskTextInput.value.length;
-    el.taskTextInput.setSelectionRange(len, len);
-  });
 }
 
 function closeTaskModal() {
@@ -1823,12 +1941,18 @@ function closeCalendarModal() {
 
 function selectTaskDateFromCalendar(cellKey) {
   if (editingContext && editingContext.scope === 'weekly') {
-    editingContext.targetDateKey = cellKey;
-    el.taskModalSubtitle.textContent = getLabelForContext('weekly', cellKey);
     const chosenDate = parseDateKey(cellKey);
     if (el.repeatTypeSelect.value === 'monthly') {
       el.repeatMonthdayInput.value = String(chosenDate.getDate());
       updateRepeatPanelUI();
+    }
+    if (editingContext.mode === 'read' && editingContext.taskId) {
+      if (cellKey !== editingContext.dateKey) {
+        applyInstantTaskMetaUpdate({ moveToDateKey: cellKey });
+      }
+    } else {
+      editingContext.targetDateKey = cellKey;
+      el.taskModalSubtitle.textContent = getLabelForContext('weekly', cellKey);
     }
   }
   closeCalendarModal();
@@ -3001,16 +3125,43 @@ function updateNoteLockUI() {
   }
 }
 
+function setNoteModalMode(mode) {
+  if (!editingNoteContext) return;
+  editingNoteContext.mode = mode;
+  const isRead = mode === 'read';
+
+  el.noteReadView.classList.toggle('hidden', !isRead);
+  el.noteEditFields.classList.toggle('hidden', isRead);
+  el.btnEditNote.classList.toggle('hidden', !isRead);
+  el.btnSaveNote.classList.toggle('hidden', isRead);
+  el.btnCancelNote.textContent = isRead ? 'Kapat' : 'İptal';
+
+  if (isRead) {
+    el.noteModalTitle.textContent = editingNoteContext.wantLocked ? 'Not (Kilitli)' : 'Not';
+    const rawTitle = el.noteTitleInput.value.trim();
+    const rawContent = el.noteContentInput.value;
+    el.noteReadTitle.innerHTML = sanitizeRichText(rawTitle || 'Başlıksız Not');
+    el.noteReadTitle.classList.toggle('hidden', !rawTitle);
+    el.noteReadContent.innerHTML = rawContent ? sanitizeRichText(rawContent) : '<span style="opacity:0.55">İçerik yok</span>';
+  } else {
+    el.noteModalTitle.textContent = editingNoteContext.noteId ? 'Notu Düzenle' : 'Yeni Not';
+    requestAnimationFrame(() => {
+      if (editingNoteContext.noteId) el.noteContentInput.focus();
+      else el.noteTitleInput.focus();
+    });
+  }
+}
+
 function openNoteModal(note = null) {
   editingNoteContext = {
     noteId: note ? note.id : null,
+    mode: note ? 'read' : 'edit',
     bgColor: note?.bgColor || NOTE_COLOR_PRESETS[0].bg,
     wantLocked: Boolean(note?.locked),
     existingPassHash: note?.passHash || null,
     existingPassSalt: note?.passSalt || null
   };
 
-  el.noteModalTitle.textContent = note ? 'Notu Düzenle' : 'Yeni Not';
   el.noteTitleInput.value = note?.title || '';
   el.noteContentInput.value = note?.content || '';
   el.notePasswordInput.value = '';
@@ -3020,13 +3171,10 @@ function openNoteModal(note = null) {
   applyNoteThemeToElement(el.noteModalCard, editingNoteContext.bgColor);
   renderNoteColorSwatches();
   updateNoteLockUI();
+  setNoteModalMode(note ? 'read' : 'edit');
 
   el.noteModal.classList.remove('hidden');
   el.noteModal.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => {
-    if (note) el.noteContentInput.focus();
-    else el.noteTitleInput.focus();
-  });
 }
 
 function closeNoteModal() {
@@ -3333,6 +3481,7 @@ function bindEvents() {
 
   el.btnCloseNoteModal.addEventListener('click', closeNoteModal);
   el.btnCancelNote.addEventListener('click', closeNoteModal);
+  el.btnEditNote.addEventListener('click', () => setNoteModalMode('edit'));
   el.noteModal.addEventListener('click', (e) => {
     if (e.target === el.noteModal) closeNoteModal();
   });
@@ -3409,6 +3558,9 @@ function bindEvents() {
     if (!editingContext || el.btnTaskPinToggle.disabled) return;
     editingContext.isPinned = !editingContext.isPinned;
     updatePinToggleUI();
+    if (editingContext.mode === 'read' && editingContext.taskId) {
+      applyInstantTaskMetaUpdate({ isPinned: editingContext.isPinned });
+    }
   });
   el.btnTaskRepeatToggle.addEventListener('click', () => {
     const isHidden = el.taskRepeatPanel.classList.toggle('hidden');
@@ -3416,11 +3568,25 @@ function bindEvents() {
   });
   el.repeatTypeSelect.addEventListener('change', () => {
     updateRepeatPanelUI({ setSmartDefaults: true });
+    if (editingContext?.mode === 'read') {
+      el.btnSaveTask.classList.remove('hidden');
+    }
   });
-  el.repeatMonthdayInput.addEventListener('input', () => updateRepeatPanelUI());
-  el.repeatCountInput.addEventListener('input', () => updateRepeatPanelUI());
+  el.repeatMonthdayInput.addEventListener('input', () => {
+    updateRepeatPanelUI();
+    if (editingContext?.mode === 'read') {
+      el.btnSaveTask.classList.remove('hidden');
+    }
+  });
+  el.repeatCountInput.addEventListener('input', () => {
+    updateRepeatPanelUI();
+    if (editingContext?.mode === 'read') {
+      el.btnSaveTask.classList.remove('hidden');
+    }
+  });
   el.btnCloseTask.addEventListener('click', closeTaskModal);
   el.btnCancelTask.addEventListener('click', closeTaskModal);
+  el.btnEditTask.addEventListener('click', () => setTaskModalMode('edit'));
   el.taskModal.addEventListener('click', (e) => {
     if (e.target === el.taskModal) closeTaskModal();
   });

@@ -1667,6 +1667,55 @@ button {
   border-color: var(--accent-task);
 }
 
+/* Okuma Modu (HTML İşlenmiş, Klavyesiz Görünüm) */
+.modal-edit-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.task-read-box {
+  padding: 11px 12px;
+  min-height: 54px;
+  max-height: 44dvh;
+  overflow-y: auto;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-size: calc(var(--task-font-size) + 1.5px);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.note-read-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 56dvh;
+  overflow-y: auto;
+  padding: 4px 2px 6px;
+  user-select: text;
+}
+
+.note-read-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--note-text, var(--text-primary));
+  word-break: break-word;
+}
+
+.note-read-content {
+  font-size: calc(var(--task-font-size) + 1px);
+  line-height: 1.55;
+  color: var(--note-text, var(--text-primary));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Ultra-Kompakt Tek Satır HTML Biçimlendirme Çubuğu */
 .fmt-toolbar {
   display: flex;
